@@ -1,6 +1,6 @@
 /* The same question form is used on the home screen and in active research. */
 body:not([data-screen='start'])
-  :is(#homeIntro, #walkthrough, #attachStart, #startFiles, .start-send-label),
+  :is(#homeIntro, #homeCases, #walkthrough, #attachStart, #startFiles, .start-send-label),
 body:not([data-screen='build']) #buildHost,
 body:not([data-screen='case']) #caseSummary,
 body[data-screen='start']
@@ -23,7 +23,7 @@ body[data-screen] {
   min-height: 100vh;
   min-height: 100svh;
 }
-body[data-screen='start'] .studio > :not(#homeIntro, .compose-zone, #walkthrough),
+body[data-screen='start'] .studio > :not(#homeIntro, .compose-zone, #homeCases),
 body[data-screen='build'] .studio > :not(.project-bar, #buildHost) {
   display: none;
 }
@@ -563,3 +563,7 @@ body:is([data-screen='case'], [data-screen='chat']) #workHome {
     flex-wrap: wrap;
   }
 }
+
+#homeCases { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:0 12px; margin-top:14px; }
+#homeCases #walkthrough {margin-top:0;}
+#homeCases a {padding:10px; color:#245e50; font-size:14px; text-underline-offset:4px;}
