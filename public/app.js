@@ -714,6 +714,8 @@ function completeDraft(s) {
     s.messages.push({role: 'user', content: prompt, buildState: parent});
   const context = {
     branchFrom: d.parent,
+    evidenceNeed:
+      !d.edited.hypothesis && !d.edited.criterion ? d.routes?.[d.choice]?.need : undefined,
     alternativeExplanations: d.routes?.filter((_, i) => i !== d.choice).map((r) => r.hypothesis),
     priorAssessment: allStates(s).find((st) => st.id === d.parent)?.assessment,
     source: s.reference === 'pluto' ? plutoCase.sourceUrl : undefined,

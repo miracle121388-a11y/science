@@ -119,12 +119,21 @@ export async function api(request, env, ctx) {
           /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s),
       );
     const outline = b.phase === 'outline';
+    const qualitative =
+      b.guided &&
+      b.context?.evidenceNeed &&
+      b.context?.alternativeExplanations?.length &&
+      !docs.length &&
+      !images.length;
     const plan = b.phase === 'plan',
       formal = outline
-        ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need,baseline?,variant?}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；比较两个预测模型时额外给 baseline 与 variant，两者各写一句模型由哪些成分组成。baseline 只含参照机制，variant 才加入候选机制。此时 criterion 只写比对的可观测量与支持或削弱的结果。用独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
+        ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need,baseline?,variant?}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 使用假说原文中最具体的机制名称，通俗、准确，最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；比较两个预测模型时额外给 baseline 与 variant，两者各写一句模型由哪些成分组成。baseline 只含参照机制，variant 才加入候选机制。此时 criterion 只写比对的可观测量与支持或削弱的结果。用独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
         : plan
           ? '仅制定计划，等待用户批准。返回 {title,steps:[字符串],criteria:[字符串],assumptions:[字符串]}。每项验收标准要具体，可判断。不得擅自放宽用户指定的精度或目标；浮点采样用与舍入误差匹配的容差。'
-          : runFormat + (b.guided ? guidedMapGuide : '');
+          : qualitative
+            ? '本次只有现象与待检验的解释。返回 {title,summary,answer,experiment}，各文本简明。' +
+              guidedMapGuide
+            : runFormat + (b.guided ? guidedMapGuide : '');
     const context = JSON.stringify({
       question: prompt,
       selectedNode: b.context || undefined,
@@ -177,9 +186,28 @@ export async function api(request, env, ctx) {
       const raw = result.choices?.[0]?.message?.content;
       if (!raw || result.choices[0].finish_reason === 'length')
         throw Error('模型响应未完成，请缩短问题或拆分资料后重试。');
-      return JSON.parse(raw);
+      return raw;
     }
-    let out = await generate();
+    async function generateObject() {
+      for (let pass = 0; pass < 2; pass++) {
+        const raw = await generate();
+        const plain = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '');
+        try {
+          const parsed = JSON.parse(plain);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        } catch (e) {
+          if (!(e instanceof SyntaxError)) throw e;
+        }
+        if (!pass)
+          messages.push({
+            role: 'user',
+            content:
+              '刚才的响应无法解析。重新给出一个合法的 JSON 对象，属性名与字符串用双引号，无尾逗号。简写公式为纯文本，不用 LaTeX 转义或在字符串内嵌双引号。保留原始问题和检验方案。',
+          });
+      }
+      throw Error('模型连续两次未返回完整的结构化结果，请重新生成。');
+    }
+    let out = await generateObject();
     if (outline) {
       const routes = (Array.isArray(out.routes) ? out.routes : [out])
         .filter(
@@ -282,7 +310,7 @@ export async function api(request, env, ctx) {
             '。修正单位、变量和表达式，保留科学问题与验收条件。返回完整的同格式 JSON。',
         },
       );
-      out = await generate();
+      out = await generateObject();
       errors = check(out);
     }
     if (
