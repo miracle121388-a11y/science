@@ -1,4 +1,26 @@
-import {atlas, switchTab, fresh, takeContext, graphEditor} from './atlas.js';
+import {renderBuild} from './build-view.js';
+import {
+  newDraft,
+  applySuggestions,
+  appendState,
+  confirmKnown,
+  startVersions,
+  resultState,
+  statesOf,
+  currentState,
+  readArchive,
+} from './discovery.js';
+import {mountCasebook} from './casebook.js';
+import {plutoCase} from './pluto-case.js';
+import {
+  atlas,
+  switchTab,
+  fresh,
+  takeContext,
+  graphEditor,
+  activeTab,
+  focusGraphNode,
+} from './atlas.js';
 import {job, library, cloudUI} from './workspace.js';
 import {loadSessions, saveSession} from './db.js';
 import {el, button, dialog, notify, download} from './ui.js';
@@ -11,6 +33,18 @@ const $ = (s) => document.querySelector(s),
   busy = new Set();
 let active = null;
 let capabilities = {};
+const outlines = new Map();
+let bookView, bookKey;
+const allStates = (s) => statesOf(s, plutoCase.states);
+const stateOf = (s) => currentState(s, plutoCase.states);
+function page(s) {
+  if (s?.build) return 'build';
+  if (!s || (!s.savedGraph && !allStates(s).length && !s.messages.length)) return 'start';
+  return activeTab() === 'chat' ||
+    (!s.savedGraph && !allStates(s).length && !s.messages.some((m) => m.result))
+    ? 'chat'
+    : 'case';
+}
 const here = () => byId.get(active);
 function create() {
   const s = {
@@ -30,7 +64,23 @@ function persist(s) {
   return saveSession(s).catch((e) => notify('本机保存失败：' + e.message));
 }
 function select(s) {
+  if (s && !s.build && !allStates(s).length && (s.savedGraph || s.messages.some((m) => m.result))) {
+    let parent = null;
+    for (const m of s.messages.filter((m) => m.result)) {
+      m.entryId ||= crypto.randomUUID();
+      parent = resultState(s, plutoCase.states, m, parent).id;
+    }
+    if (s.savedGraph)
+      appendState(s, plutoCase.states, {
+        parent,
+        title: s.title,
+        graph: s.savedGraph,
+        assessment: '已保存的研究图谱。',
+      });
+    persist(s);
+  }
   active = s?.id || null;
+  fresh(!(s?.savedGraph || allStates(s).length || s?.messages?.some((m) => m.result)));
   history.replaceState(null, '', s ? '#' + s.id : location.pathname);
   $('#prompt').value = s?.draft || '';
   document.body.classList.remove('rail-open', 'files-open');
@@ -100,7 +150,7 @@ async function extract(s, f) {
     notify(e.message);
   }
 }
-function preview(s, f) {
+async function preview(s, f) {
   const d = dialog(f.name);
   if (f.data) {
     const img = el('img');
@@ -118,7 +168,28 @@ function preview(s, f) {
   d.append(button('下载文件', () => download(f.name, f.blob || f.text)));
   if (f.name.endsWith('.json')) {
     try {
-      const obj = JSON.parse(f.text);
+      const obj = JSON.parse(f.blob ? await f.blob.text() : f.text);
+      if (obj?.format === 'xiangli-casebook/1') {
+        d.append(
+          button(
+            '载入完整推演案例',
+            async () => {
+              try {
+                const {validateDiagram} = await import('./graph-edit.js');
+                const data = readArchive(obj, validateDiagram);
+                const copy = create();
+                Object.assign(copy, data);
+                await persist(copy);
+                d.close();
+                select(copy);
+              } catch (e) {
+                notify(e.message);
+              }
+            },
+            'primary-btn',
+          ),
+        );
+      }
       let r =
         obj.format === 'xiangli-research/1'
           ? obj.result
@@ -165,6 +236,8 @@ function preview(s, f) {
 function render() {
   const s = here();
   const messages = s?.messages || [];
+  const screen = page(s);
+  document.body.dataset.screen = screen;
   document.body.classList.toggle('in-session', !!messages.length || busy.has(active));
   $('#sessionTitle').textContent = s?.title || '对话';
   $('#status').textContent = busy.has(active)
@@ -227,9 +300,28 @@ function render() {
         try {
           group.append(
             resultView(m, () => {
+              if (m.entryId && m.result?.model) {
+                const origin = allStates(s).findLast((st) => st.entryId === m.entryId);
+                if (origin)
+                  resultState(
+                    s,
+                    plutoCase.states,
+                    {
+                      ...m,
+                      result: {
+                        ...m.result,
+                        title: '重新计算 · ' + m.result.title,
+                        summary: '按修改后的规格或参数重新计算，参见本状态的检验记录。',
+                      },
+                    },
+                    origin.id,
+                    true,
+                  );
+              }
               persist(s);
               filePanel(s);
-              atlas(s, persist);
+              atlas(s, persist, stateOf(s));
+              drawCasebook(s);
             }),
           );
         } catch (e) {
@@ -283,18 +375,282 @@ function render() {
     root.append(task);
   }
   filePanel(s);
-  atlas(s, persist);
-  if (!messages.length && !busy.has(active)) {
-    const p = el(
-      'p',
-      s || !$('#projectTitle').textContent.includes('海王星')
-        ? '写下研究问题，或从研究工具中选择一个入口。'
-        : '这个案例根据 NASA 的发现史整理。点击知识图中的节点可查看依据并开始追问。',
-      'record-empty',
+  $('#startFiles').replaceChildren(
+    ...(s?.files || []).map((f) => button(f.name, () => preview(s, f), 'mini')),
+  );
+  atlas(s, persist, stateOf(s));
+  if (screen === 'build') drawDraft(s);
+  if (screen === 'start') $('#prompt').placeholder = '例如：摆长变化时，单摆的周期如何改变？';
+  else $('#prompt').placeholder = '继续提问、补充证据，或尝试另一个解释…';
+  drawCasebook(s);
+  if (!messages.length && screen === 'chat')
+    root.append(
+      el(
+        'p',
+        s?.reference === 'pluto'
+          ? '这个案例的每轮判词和逻辑知识库都在知识图的推演历程中。'
+          : '在下方输入要研究的问题。',
+        'record-empty',
+      ),
     );
-    root.append(p);
+}
+function drawCasebook(s) {
+  const states = allStates(s),
+    selected = stateOf(s),
+    host = $('#caseSummary');
+  const newKey = s?.id + ':' + selected?.id + ':' + states.length;
+  if (bookKey === newKey) return;
+  bookKey = newKey;
+  bookView?.destroy();
+  bookView = null;
+  host.replaceChildren();
+  if (!selected) {
+    for (const b of document.querySelectorAll('[data-case-export]')) b.remove();
+    return;
+  }
+  const ref =
+    s.reference === 'pluto' ||
+    (s.caseSource?.isReference && s.caseSource.sourceUrl === plutoCase.sourceUrl);
+  const isExample = ref && plutoCase.states.some((st) => st.id === selected.id);
+  const archiveOpts = {
+    ...s.caseSource,
+    title: s.title,
+    states,
+    index: states.indexOf(selected),
+    ...(ref
+      ? {
+          sourceTitle: plutoCase.sourceTitle,
+          sourceUrl: plutoCase.sourceUrl,
+          scienceNote: plutoCase.scienceNote,
+          scienceSourceUrl: plutoCase.scienceSourceUrl,
+          isReference: true,
+          referenceStateIds: plutoCase.states.map((st) => st.id),
+        }
+      : {}),
+  };
+  const actions = document.querySelector('.graph-options div');
+  for (const b of actions.querySelectorAll('[data-case-export]')) b.remove();
+  for (const [format, label] of [
+    ['html', '下载离线案例'],
+    ['json', '导出完整推演数据'],
+  ]) {
+    const b = button(label, async () => {
+      try {
+        const lib = await import('./case-archive.js');
+        await (format === 'html'
+          ? lib.downloadCaseArchive(archiveOpts)
+          : lib.downloadCaseData(archiveOpts));
+        b.closest('details').open = false;
+      } catch (e) {
+        notify(e.message);
+      }
+    });
+    b.dataset.caseExport = format;
+    actions.append(b);
+  }
+  const section = el('div', null, 'case-orientation');
+  const notes = {
+    S0: '从一个解释不了的现象开始：已有轨道模型留下了残差。接下来可以修改旧模型，也可以提出新的天体假说。',
+    S6: '引入未知天体只是一个解释。下一步需要把它变成观测者能检验的预言。',
+    S10: '假说已有可检查的预测：去哪片天区搜寻，以及目标可能有多暗。',
+    S12: '巡天方案把预测变成了观测任务：比较不同日期的底片，寻找移动天体。',
+    S13: '观测确认了冥王星的存在。后来的质量测量表明，它的引力不足以解释这组轨道残差。',
+  };
+  const line = (isExample ? notes[selected.id] : null) || selected.assessment || selected.diagnosis;
+  if (line) section.append(el('p', String(line).split('\n')[0].slice(0, 230)));
+  if (isExample && selected.id === 'S13')
+    section.append(button('开始我的研究', () => $('#newSession').click(), 'build-back'));
+  const book = el('div');
+  host.append(section, book);
+  bookView = mountCasebook(book, {
+    states,
+    index: states.indexOf(selected),
+    isReference: ref && plutoCase.states.some((st) => st.id === selected.id),
+    sourceUrl: ref ? plutoCase.sourceUrl : s.caseSource?.sourceUrl,
+    sourceTitle: ref ? '打开原始案例' : s.caseSource?.sourceTitle,
+    sourceNote: ref ? plutoCase.scienceNote : s.caseSource?.scienceNote,
+    scienceSourceUrl: ref ? plutoCase.scienceSourceUrl : s.caseSource?.scienceSourceUrl,
+    walkthroughPath: ref ? ['S0', 'S6', 'S10', 'S12', 'S13'] : undefined,
+    onSelectState: async (i) => {
+      s.selectedState = states[i].id;
+      await persist(s);
+      switchTab('graph');
+      render();
+    },
+    onFocusNode: focusGraphNode,
+    onBranch: (i) => branchFrom(s, states[i]),
+  });
+}
+async function branchFrom(s, base) {
+  if (busy.has(s.id)) return notify('请等待当前推演完成。');
+  const old = base.build || {};
+  s.build = {
+    ...newDraft(old.question || (s.reference === 'pluto' ? plutoCase.question : s.title), base.id),
+    known: old.known || base.assessment || '',
+    criterion: old.criterion || '',
+    step: 'known',
+  };
+  s.selectedState = base.id;
+  await persist(s);
+  render();
+  window.scrollTo(0, 0);
+}
+async function suggest(s, force = false) {
+  const d = s.build;
+  if (!d || outlines.has(s.id) || !d.question.trim()) return;
+  const serial = crypto.randomUUID();
+  outlines.set(s.id, serial);
+  const snapshot = {
+    question: d.question,
+    known: d.known,
+    hypothesis: d.hypothesis,
+    criterion: d.criterion,
+  };
+  const revision = {...d.edited};
+  d.error = '';
+  if (here() === s) render();
+  try {
+    const resp = await request('/api/research', {
+      phase: 'outline',
+      prompt: d.question,
+      context: {
+        known: d.known,
+        hypothesis: d.hypothesis,
+        criterion: d.criterion,
+        parent: stateOf(s)?.assessment,
+      },
+      files: s.files.map((f) => ({name: f.name, text: f.text})),
+      images: s.files
+        .filter((f) => f.data)
+        .slice(0, 2)
+        .map((f) => f.data),
+    });
+    if (
+      s.build !== d ||
+      d.step === 'running' ||
+      snapshot.question !== d.question ||
+      snapshot.known !== d.known
+    )
+      return;
+    const proposal = resp.outline;
+    if (force) {
+      for (const field of ['known', 'hypothesis', 'criterion'])
+        if (d[field] === snapshot[field] && !revision[field]) d[field] = '';
+    }
+    applySuggestions(d, proposal);
+    if (force && Object.keys(revision).length > 0) d.suggestion = proposal;
+    await persist(s);
+  } catch (e) {
+    if (s.build === d && d.step !== 'running') d.error = e.message + ' 你也可以自己填写后继续。';
+  } finally {
+    if (outlines.get(s.id) === serial) outlines.delete(s.id);
+    if (here() === s) render();
   }
 }
+function drawDraft(s) {
+  const d = s.build;
+  renderBuild($('#buildHost'), d, {
+    pending: outlines.has(s.id),
+    error: d.error,
+    onChange: (k, v) => {
+      d[k] = v;
+      d.edited[k] = true;
+      d.error = '';
+      persist(s);
+    },
+    onSuggest: () => suggest(s, true),
+    onNext: async () => {
+      if (!d.question.trim()) return notify('先写下要研究的问题。');
+      confirmKnown(s, plutoCase.states);
+      d.step = 'hypothesis';
+      d.error = '';
+      await persist(s);
+      render();
+    },
+    onBack: async () => {
+      d.step = 'known';
+      d.error = '';
+      await persist(s);
+      render();
+    },
+    onSubmit: () => completeDraft(s),
+    onCancel: d.parent
+      ? async () => {
+          s.selectedState = d.parent;
+          delete s.build;
+          await persist(s);
+          select(s);
+        }
+      : null,
+  });
+  if (d.suggestion && d.step !== 'running') {
+    const box = el('details', null, 'details');
+    box.append(el('summary', '查看新的整理建议'));
+    for (const [k, v] of Object.entries(d.suggestion)) {
+      if (!v) continue;
+      box.append(
+        el('p', v),
+        button('采用这条' + {known: '条件', hypothesis: '假说', criterion: '检验方法'}[k], () => {
+          d[k] = v;
+          delete d.suggestion[k];
+          delete d.edited[k];
+          persist(s);
+          render();
+        }),
+      );
+    }
+    $('#buildHost .build-card').append(box);
+  }
+}
+function beginDraft(text) {
+  const s = here() || create();
+  s.draft = '';
+  s.title = text.slice(0, 60);
+  s.build = newDraft(text);
+  $('#prompt').value = '';
+  persist(s);
+  render();
+  window.scrollTo(0, 0);
+  suggest(s);
+}
+function completeDraft(s) {
+  const d = s.build;
+  if (!d || busy.has(s.id)) return;
+  if (!d.hypothesis.trim() || !d.criterion.trim()) {
+    d.error = '请填写一个待检验的解释和检验方法，或点击「帮我整理」。';
+    render();
+    return;
+  }
+  startVersions(s, plutoCase.states);
+  const parent = d.hypothesisState;
+  const plan = {
+    title: d.question,
+    steps: [
+      '根据已知条件建立可复核的模型或逻辑关系',
+      '对照指定方法检验假说，给出依据或指出缺失的信息',
+    ],
+    assumptions: [d.hypothesis],
+    criteria: [d.criterion],
+  };
+  const prompt = [
+    '研究问题：' + d.question,
+    '用户给定的条件：' + (d.known || '暂无'),
+    '待检验假说：' + d.hypothesis,
+    '用户指定的检验方法：' + d.criterion,
+  ].join('\n');
+  if (!s.messages.some((m) => m.buildState === parent && m.role === 'user'))
+    s.messages.push({role: 'user', content: prompt, buildState: parent});
+  const context = {
+    branchFrom: d.parent,
+    priorAssessment: allStates(s).find((st) => st.id === d.parent)?.assessment,
+    source: s.reference === 'pluto' ? plutoCase.sourceUrl : undefined,
+  };
+  d.step = 'running';
+  d.error = '';
+  outlines.delete(s.id);
+  run(s, {prompt, phase: 'run', approvedPlan: plan, context, guided: true, parentId: parent});
+}
+
 function editPlan(s, m) {
   const d = dialog('修改研究计划');
   const fields = {};
@@ -337,7 +693,14 @@ function editPlan(s, m) {
 function approve(s, m) {
   if (busy.has(s.id) || m.approved) return;
   m.approved = true;
-  run(s, {prompt: m.prompt, phase: 'run', approvedPlan: m.plan, depth: m.depth});
+  run(s, {
+    prompt: m.prompt,
+    phase: 'run',
+    approvedPlan: m.plan,
+    parentId: m.parentId,
+    context: m.context,
+    depth: m.depth,
+  });
 }
 async function request(path, body) {
   const response = await fetch(path, {
@@ -381,21 +744,35 @@ async function run(s, opts, retry) {
     const response = opts.jobId
       ? await job(opts.jobId, body)
       : await request('/api/research', body);
-    s.messages.push({
+    const entry = {
+      entryId: crypto.randomUUID(),
       role: 'assistant',
       ...response,
       approvedPlan: opts.approvedPlan,
+      parentId: opts.parentId,
+      context: opts.context,
       prompt: opts.prompt,
       depth: opts.depth,
-    });
+    };
+    s.messages.push(entry);
+    if (response.result) {
+      if (opts.guided || opts.parentId) {
+        resultState(s, plutoCase.states, entry, opts.parentId);
+        if (opts.guided) delete s.build;
+      }
+      if (active === s.id) switchTab('graph');
+    }
     if (response.result && s.savedGraph) {
       s.priorDiagrams = [...(s.priorDiagrams || []), s.savedGraph];
       delete s.savedGraph;
     }
-    if (response.plan || s.messages.filter((x) => x.result).length === 1)
+    if (!s.reference && (response.plan || s.messages.filter((x) => x.result).length === 1))
       s.title = String(response.plan?.title || response.result?.title || s.title).slice(0, 100);
   } catch (e) {
-    s.messages.push({role: 'assistant', error: e.message, retry: {...opts, jobId: null}});
+    if (opts.guided && s.build) {
+      s.build.step = 'hypothesis';
+      s.build.error = e.message + ' 草稿已保存，可再次生成。';
+    } else s.messages.push({role: 'assistant', error: e.message, retry: {...opts, jobId: null}});
   } finally {
     delete s.pending;
     busy.delete(s.id);
@@ -403,7 +780,8 @@ async function run(s, opts, retry) {
     if (active === s.id) {
       render();
       const last = $('#messages').lastElementChild;
-      last?.scrollIntoView({block: 'start'});
+      if (page(s) === 'chat') last?.scrollIntoView({block: 'start'});
+      else window.scrollTo(0, 0);
     } else render();
   }
 }
@@ -421,11 +799,37 @@ function submit(text, phase) {
   if (!s.messages.length) s.title = text.slice(0, 28);
   for (const m of s.messages) if (m.plan && !m.approved) m.superseded = true;
   s.messages.push({role: 'user', content: text});
-  run(s, {prompt: text, context: takeContext(), phase, depth: $('#composer').dataset.depth});
+  const parent = stateOf(s);
+  run(s, {
+    prompt: text,
+    context:
+      takeContext() ||
+      (parent
+        ? {
+            state: parent.id,
+            assessment: parent.assessment,
+            subject: s.title,
+            summary: parent.build,
+            knowledge: parent.predicates.slice(0, 35).map((p) => p.code),
+          }
+        : undefined),
+    phase,
+    parentId: parent?.id,
+    depth: $('#composer').dataset.depth,
+  });
 }
 $('#composer').onsubmit = (e) => {
   e.preventDefault();
-  submit($('#prompt').value, $('#composer').dataset.mode === 'plan' ? 'plan' : 'run');
+  const text = $('#prompt').value.trim();
+  if (!text) {
+    $('#prompt').focus();
+    return;
+  }
+  if (document.body.dataset.screen === 'start') {
+    beginDraft(text);
+    return;
+  }
+  submit(text, $('#composer').dataset.mode === 'plan' ? 'plan' : 'run');
 };
 $('#prompt').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
@@ -461,6 +865,20 @@ async function localExample(ex) {
   fresh(false);
   select(s);
 }
+$('#walkthrough').onclick = async () => {
+  const existing = [...byId.values()].find(
+    (s) => s.reference === 'pluto' && s.walkthrough && !s.build,
+  );
+  const s = existing || create();
+  s.reference = 'pluto';
+  s.walkthrough = true;
+  s.title = plutoCase.title;
+  s.selectedState = 'S0';
+  await persist(s);
+  select(s);
+  window.scrollTo(0, 0);
+};
+$('#attachStart').onclick = () => $('#fileInput').click();
 $('#examples').onclick = () => {
   const d = dialog('科学示例库');
   const logic = {
@@ -509,7 +927,10 @@ async function addFiles(list) {
     try {
       const f = await material(file);
       s.files.push(f);
-      if (!s.messages.length) s.title = f.name.slice(0, 42);
+      if (!s.build && !allStates(s).length && !s.messages.length) {
+        s.title = f.name.slice(0, 42);
+        s.draft = $('#prompt').value;
+      }
       await persist(s);
     } catch (e) {
       notify(file.name + ' · ' + e.message);
@@ -626,8 +1047,19 @@ const toolLink = button('检索文献', searchDialog, 'literature-link');
 document.querySelector('.upload-row').append(toolLink);
 graphEditor(async (g) => {
   const s = here() || create();
-  s.savedGraph = g;
-  s.title = g.title;
+  const prev = stateOf(s);
+  if (prev)
+    appendState(s, plutoCase.states, {
+      parent: prev.id,
+      title: '手动修改知识图',
+      assessment: '研究者修改了节点或关系，新增关系待复核。',
+      graph: g,
+      build: prev.build,
+    });
+  else {
+    s.savedGraph = g;
+    s.title = g.title;
+  }
   await persist(s);
   fresh(false);
   select(s);
@@ -662,11 +1094,15 @@ try {
     if (s.pending) {
       if (s.pending.jobId && capabilities.jobs) resumed.push(s);
       else {
-        s.messages.push({
-          role: 'assistant',
-          error: '上次研究请求中断，可按原问题重试。',
-          retry: {...s.pending, jobId: null},
-        });
+        if (s.build && s.pending?.guided) {
+          s.build.step = 'hypothesis';
+          s.build.error = '上次请求中断，已恢复草稿。';
+        } else
+          s.messages.push({
+            role: 'assistant',
+            error: '上次研究请求中断，可按原问题重试。',
+            retry: {...s.pending, jobId: null},
+          });
         delete s.pending;
         await persist(s);
       }

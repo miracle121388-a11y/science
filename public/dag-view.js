@@ -637,6 +637,15 @@ export function mountGraph(host, graph, opts = {}) {
   draw();
   return {
     reset,
+    focusNode(id) {
+      const item = items.find((n) => n.id === id);
+      if (!item) return;
+      const visual = visuals.get(item.id);
+      const marker = visual?.mark || stage.querySelector('[data-index="' + item.index + '"]');
+      marker?.scrollIntoView({block: 'nearest', inline: 'center'});
+      marker?.focus({preventScroll: true});
+      select(item);
+    },
     zoomBy,
     destroy() {
       observer.disconnect();
