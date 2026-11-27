@@ -145,3 +145,19 @@ test('model-generated study maps reject disconnected evidence and cycles through
   assert.equal(readStudyMap({nodes, edges: [{from: 'x', to: 'question'}]}), null);
   assert.ok(readStudyMap({nodes, edges: [{from: 'e', to: 'criterion'}]}));
 });
+test('a qualitative experiment with no model-supplied edges builds a connected verifiable plan', async () => {
+  const {mapFromExperiment} = await import('../public/study-map.js');
+  const term = (label) => ({label, detail: '该步骤的具体内容'});
+  const input = {
+    principles: [term('引力律')],
+    baseline: term('基准星历'),
+    prediction: term('相位预言'),
+    measurement: term('待测位置'),
+    nextAction: '取得同历元独立观测',
+  };
+  const map = mapFromExperiment(input);
+  assert.equal(map.nodes.length, 4);
+  assert.equal(map.nextAction, input.nextAction);
+  assert.ok(map.edges.some((e) => e.from === 'prediction' && e.to === 'criterion'));
+  assert.equal(mapFromExperiment({...input, measurement: null}), null);
+});

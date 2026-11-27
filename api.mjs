@@ -2,7 +2,7 @@ import {arxiv, paperPDF} from './literature.mjs';
 import {labRuntime} from './lab-runtime.mjs';
 import {jobRoute, cloudRoute} from './jobs.mjs';
 import {evaluate} from './public/engine.js';
-import {readStudyMap} from './public/study-map.js';
+import {readStudyMap, mapFromExperiment} from './public/study-map.js';
 import {infer} from './public/logic.js';
 
 const reply = (value, status = 200) =>
@@ -19,8 +19,7 @@ const runFormat =
   modelGuide;
 
 const guidedMapGuide = `
-本轮从用户的现象逐步搭建推理图。若须用未提供的实测数据来判定假说，返回 model:null、logic:null、graph:null，不用假设数据、同义反复或虚构观测代替检验。此时必须返回 studyMap:{nodes:[{id,label,lane,kind,detail,formula?}],edges:[{from,to,label}],nextAction}。
-已有节点的 id 为 question（目标现象）、hypothesis（本次假说）、criterion（检验方法）；可在边中直接引用，不重复生成。其他候选解释已在图上，避免再造“替代解释”等笼统节点。新节点使用简短 ASCII id、4–12 字中文名称；只增加本问题实际需要的定律、基线、可观测预言、鉴别步骤或独立证据。通常 4–9 个节点，每个都通过有意义的路径接入已有节点。已有 hypothesis→question 和 hypothesis→criterion 两条边；question、criterion 为终点，不要从终点出边形成环。lane 0 放学科定律、已知参数、基线模型及建模方法，术语要具体并能写明物理意义或符号关系。lane 1 放假说及可区分的预测，lane 2 放待取得的测量或检验结果。不要将候选机制或缺少的数据列作已有知识。kind 取 knowledge/method/hypothesis/observation/result。用有向无环边给出真实依赖，边标签简短，切勿从现象倒推假说已成立。必要资料用“待取得/待测”标明，放在证据栏。nextAction 指出第一份应取得的具体资料以及取得后怎样比较。summary 明说能推出什么、仍缺什么。数值充分的题优先实际执行已有内核，保留原有算式与检验机制。`;
+本轮是引导式搭建。可直接计算的题照常提供可执行模型。若需缺失的实测数据才可判定，则 model、logic、graph 都留 null，不以示例参数代替测量。把本轮检验写成 experiment:{principles:[条目],baseline:条目,prediction:条目,measurement:条目,nextAction:一句具体的下一步}。每个条目是 {label:"4–12字具体名称",detail:"与本轮假说的具体关系",formula:"可选的物理或统计表达式"}。principles 只含支撑基线的已知规律或方法；baseline 是供比较的参照模型、仪器或对照组；prediction 是本次假说相对对照的可区分预言；measurement 是检验预言所需且尚未取得的独立测量，label 以“待测”或“待取得”开头，detail 说明所需的变量、时间或单位。计算和预测须区分。不要自行组织图的边。summary 独立说明这条观测支持什么和仍缺什么。输出完整 JSON。`;
 function cleanHistory(value) {
   if (!Array.isArray(value)) return [];
   return value
@@ -122,7 +121,7 @@ export async function api(request, env, ctx) {
     const outline = b.phase === 'outline';
     const plan = b.phase === 'plan',
       formal = outline
-        ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；拟合新增自由参数时优先留出独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
+        ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need,baseline?,variant?}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；比较两个预测模型时额外给 baseline 与 variant，两者各写一句模型由哪些成分组成。baseline 只含参照机制，variant 才加入候选机制。此时 criterion 只写比对的可观测量与支持或削弱的结果。用独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
         : plan
           ? '仅制定计划，等待用户批准。返回 {title,steps:[字符串],criteria:[字符串],assumptions:[字符串]}。每项验收标准要具体，可判断。不得擅自放宽用户指定的精度或目标；浮点采样用与舍入误差匹配的容差。'
           : runFormat + (b.guided ? guidedMapGuide : '');
@@ -195,7 +194,20 @@ export async function api(request, env, ctx) {
         .map((v) => ({
           label: String(v.label || '候选解释').slice(0, 24),
           hypothesis: v.hypothesis.trim().slice(0, 900),
-          criterion: v.criterion.trim().slice(0, 900),
+          criterion: [
+            typeof v.baseline === 'string' &&
+            typeof v.variant === 'string' &&
+            v.baseline.trim() &&
+            v.variant.trim()
+              ? '基线：' +
+                v.baseline.trim().slice(0, 150) +
+                '\n候选：' +
+                v.variant.trim().slice(0, 150)
+              : '',
+            v.criterion.trim().slice(0, 900),
+          ]
+            .filter(Boolean)
+            .join('\n'),
           need: String(v.need || '').slice(0, 350),
         }));
       if (!routes.length) throw Error('未收到可编辑的草案，请重试。');
@@ -233,6 +245,14 @@ export async function api(request, env, ctx) {
           errors.push(e.message);
         }
       }
+      if (b.guided && value?.experiment) {
+        const map = mapFromExperiment(value.experiment);
+        if (map) value.studyMap = map;
+        else
+          errors.push(
+            'experiment 的 baseline、prediction、measurement 三项都要提供 label 和 detail。',
+          );
+      }
       if (b.guided && value?.studyMap && !readStudyMap(value.studyMap))
         errors.push(
           'studyMap 必须是与预置 hypothesis、question、criterion 相连的有向无环图；保留已有两条边，不许从目标反向指回假说。',
@@ -245,7 +265,9 @@ export async function api(request, env, ctx) {
         !value?.logic &&
         !value?.algebra?.length
       )
-        errors.push('请给出与本轮假说相连的 studyMap 和 nextAction。');
+        errors.push(
+          '请提供 experiment，包括 principles、baseline、prediction、measurement 和 nextAction。',
+        );
       return errors;
     }
     let errors = check(out);
@@ -263,6 +285,15 @@ export async function api(request, env, ctx) {
       out = await generate();
       errors = check(out);
     }
+    if (
+      b.guided &&
+      !out.model &&
+      !out.logic &&
+      !out.algebra?.length &&
+      !readStudyMap(out.studyMap) &&
+      !out.graph?.nodes?.length
+    )
+      throw Error('检验方案缺少基线、预言或所需测量，请重试生成。');
     if (typeof out.answer !== 'string') throw Error('模型缺少研究说明，请重试。');
     out.evidence = (Array.isArray(out.evidence) ? out.evidence : []).filter(
       (e) =>

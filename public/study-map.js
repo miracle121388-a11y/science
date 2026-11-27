@@ -68,3 +68,48 @@ export function readStudyMap(input) {
     nextAction: typeof input.nextAction === 'string' ? input.nextAction.trim().slice(0, 500) : '',
   };
 }
+
+// Each field describes its role in the proposed experiment. Links describe the plan, not a measured result.
+export function mapFromExperiment(plan) {
+  if (!plan || typeof plan !== 'object') return null;
+  const nodes = [],
+    edges = [];
+  const add = (id, item, lane, kind) => {
+    if (
+      !item ||
+      typeof item.label !== 'string' ||
+      !item.label.trim() ||
+      typeof item.detail !== 'string' ||
+      !item.detail.trim()
+    )
+      return false;
+    nodes.push({
+      id,
+      label: item.label,
+      detail: item.detail,
+      formula: item.formula || '',
+      lane,
+      kind,
+    });
+    return true;
+  };
+  if (
+    !add('baseline', plan.baseline, 0, 'method') ||
+    !add('prediction', plan.prediction, 1, 'hypothesis') ||
+    !add('measurement', plan.measurement, 2, 'observation')
+  )
+    return null;
+  edges.push(
+    {from: 'baseline', to: 'prediction', label: '给出对照'},
+    {from: 'hypothesis', to: 'prediction', label: '预言'},
+    {from: 'prediction', to: 'criterion', label: '待比对'},
+    {from: 'measurement', to: 'criterion', label: '需取得'},
+  );
+  for (const [i, item] of (Array.isArray(plan.principles) ? plan.principles : [])
+    .slice(0, 5)
+    .entries()) {
+    if (add('law' + i, item, 0, 'knowledge'))
+      edges.push({from: 'law' + i, to: 'baseline', label: '建模依据'});
+  }
+  return readStudyMap({nodes, edges, nextAction: plan.nextAction || plan.measurement.detail});
+}
