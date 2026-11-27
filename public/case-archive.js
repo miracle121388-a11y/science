@@ -184,8 +184,9 @@ function offlinePage(archive, mountCasebook, mountGraph) {
     tip =
       childCounts[selected] === 0 ? selected : states.findLastIndex((s, i) => childCounts[i] === 0);
   if (tip < 0) tip = selected;
-  const nav = el(host, 'section', undefined, 'archive-nav'),
-    routeBar = el(nav, 'div', undefined, 'archive-route');
+  const nav = el(host, 'details', undefined, 'archive-nav');
+  el(nav, 'summary', '路径回放');
+  const routeBar = el(nav, 'div', undefined, 'archive-route');
   const routeTitle = el(routeBar, 'strong', '分支路径');
   const tipSelect = el(routeBar, 'select');
   tipSelect.setAttribute('aria-label', '选择分支终点');
@@ -274,10 +275,13 @@ function offlinePage(archive, mountCasebook, mountGraph) {
       onSelect: showNode,
     });
     mountCasebook(book, {
+      onShowGraph: () => title.scrollIntoView({block: 'start'}),
       states,
       index,
       sourceUrl: archive.sourceUrl,
       sourceTitle: archive.sourceTitle,
+      walkthroughPath:
+        archive.isReference && succeeded(states[tip]) ? routeTo(tip).map((i) => states[i].id) : [],
       isReference: Array.isArray(archive.referenceStateIds)
         ? archive.referenceStateIds.includes(s.id)
         : archive.isReference === true || !!archive.scienceNote,

@@ -52,6 +52,226 @@ function hierarchy(states) {
   states.forEach((_, i) => visit(i, 0));
   return {parents, children, order};
 }
+// Position parents over their descendants. Keep a wide branching subtree near the middle of its siblings.
+function treePositions(tree, states) {
+  const weights = states.map(() => 1);
+  for (const {i} of [...tree.order].reverse()) {
+    const sum = tree.children[i].reduce((n, child) => n + weights[child], 0);
+    weights[i] = Math.max(1, sum);
+  }
+  const positions = new Map();
+  function pack(row) {
+    const right = [],
+      packed = [];
+    for (const child of row) {
+      const branch = subtree(child);
+      let shift = 0;
+      for (let d = 0; d < branch.left.length && d < right.length; d++)
+        shift = Math.max(shift, right[d] + 1 - branch.left[d]);
+      branch.points.forEach((p) => packed.push({...p, x: p.x + shift}));
+      branch.right.forEach((x, d) => {
+        right[d] = Math.max(right[d] ?? -Infinity, x + shift);
+      });
+    }
+    return packed;
+  }
+  function subtree(i) {
+    const children = [...tree.children[i]];
+    if (children.length > 2) {
+      const widest = children.reduce((a, b) => (weights[a] >= weights[b] ? a : b));
+      if (weights[widest] > 1) {
+        children.splice(children.indexOf(widest), 1);
+        children.splice(Math.ceil(children.length / 2), 0, widest);
+      }
+    }
+    const points = pack(children);
+    const row = points.filter((p) => p.depth === 0);
+    const center = row.length ? (row[0].x + row.at(-1).x) / 2 : 0;
+    points.forEach((p) => {
+      p.x -= center;
+      p.depth++;
+    });
+    points.push({i, x: 0, depth: 0});
+    const left = [],
+      right = [];
+    for (const p of points) {
+      left[p.depth] = Math.min(left[p.depth] ?? Infinity, p.x);
+      right[p.depth] = Math.max(right[p.depth] ?? -Infinity, p.x);
+    }
+    return {points, left, right};
+  }
+  const forest = pack(tree.order.filter(({i}) => tree.parents[i] < 0).map(({i}) => i));
+  const min = Math.min(...forest.map((p) => p.x)),
+    max = Math.max(...forest.map((p) => p.x));
+  for (const p of forest) positions.set(p.i, {x: p.x - min + 0.5, depth: p.depth});
+  const slots = max - min + 1;
+  // A comparison can have a second input in addition to its stored parent.
+  const lookup = new Map(states.map((s, i) => [s.id, i]));
+  const comparisons = states.map((s, i) =>
+    [...new Set(list(s.compared).map((id) => lookup.get(id)))].filter(
+      (p) => p != null && p < i && positions.has(p) && p !== tree.parents[i],
+    ),
+  );
+  for (const [i, other] of comparisons.entries()) {
+    const point = positions.get(i),
+      parent = positions.get(tree.parents[i]);
+    if (!point || !parent || !other.length || tree.children[i].length) continue;
+    const inputs = [parent, ...other.map((j) => positions.get(j))];
+    const x = inputs.reduce((sum, p) => sum + p.x, 0) / inputs.length;
+    const depth = Math.max(point.depth, ...inputs.map((p) => p.depth + 1));
+    if (![...positions].some(([j, p]) => j !== i && p.depth === depth && Math.abs(p.x - x) < 0.95))
+      Object.assign(point, {x, depth});
+  }
+  return {positions, slots: Math.max(1, slots), comparisons};
+}
+
+function renderBranchTree(panel, states, tree, selected, choose, memory, showGraph, walk) {
+  const {positions, slots, comparisons} = treePositions(tree, states);
+  const current = states[selected];
+  const active = new Set([selected]);
+  for (const i of active) {
+    if (tree.parents[i] >= 0) active.add(tree.parents[i]);
+    comparisons[i].forEach((j) => active.add(j));
+  }
+  const layout = el('div', 'cb-tree-layout'),
+    chart = el('div', 'cb-tree-chart'),
+    frame = el('div', 'cb-tree-frame'),
+    canvas = el('div', 'cb-tree-canvas'),
+    side = el('aside', 'cb-tree-insight');
+  const hasScores = states.some((s) => Number.isFinite(s.q));
+  const rowHeight = hasScores ? 94 : 84;
+  const levels = Math.max(...[...positions.values()].map((p) => p.depth)) + 1;
+  const height = levels * rowHeight + 10;
+  const y = (i) => 30 + positions.get(i).depth * rowHeight;
+  const x = (i) => (1000 * (0.2 + positions.get(i).x)) / (slots + 0.35);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 ' + height);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  canvas.style.height = height + 'px';
+  canvas.style.minWidth = Math.max(268, (slots + 0.35) * 118) + 'px';
+  for (let d = 0; d < levels; d++) {
+    const guide = el('div', 'cb-depth', 'D' + d);
+    guide.style.top = 30 + d * rowHeight + 'px';
+    canvas.append(guide);
+  }
+  canvas.append(svg);
+  function edge(from, to, compare = false) {
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    const ax = x(from),
+      ay = y(from),
+      bx = x(to),
+      by = y(to),
+      mid = (ay + by) / 2;
+    path.setAttribute(
+      'd',
+      'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + mid + ' ' + bx + ' ' + mid + ' ' + bx + ' ' + by,
+    );
+    path.setAttribute(
+      'class',
+      compare
+        ? 'cb-comparison-edge'
+        : active.has(to) && active.has(from)
+          ? 'cb-active-edge'
+          : 'cb-other-edge',
+    );
+    path.setAttribute('vector-effect', 'non-scaling-stroke');
+    path.dataset.from = states[from].id;
+    path.dataset.to = states[to].id;
+    svg.append(path);
+  }
+  for (const {i} of tree.order) {
+    if (tree.parents[i] >= 0) edge(tree.parents[i], i);
+    for (const from of comparisons[i]) edge(from, i, true);
+  }
+  const buttons = new Map();
+  for (const {i} of tree.order) {
+    const s = states[i],
+      code = stateCode(s, i),
+      title = s.title || code;
+    const b = action(
+      '',
+      () => {
+        if (i === selected) return;
+        memory.focusTree = true;
+        choose?.(i);
+      },
+      'cb-tree-node',
+    );
+    b.dataset.state = s.id;
+    if (tree.parents[i] === selected) b.dataset.child = 'true';
+    if (walk.includes(String(s.id))) b.dataset.guide = 'true';
+    if (tree.parents[i] < 0) b.dataset.root = 'true';
+    if (s.sourceStatus === 'discovered') b.dataset.discovery = 'true';
+    if (active.has(i)) b.dataset.path = 'true';
+    if (i === selected) b.setAttribute('aria-current', 'step');
+    b.disabled = !choose;
+    const caption =
+      title === '明确问题与已知条件'
+        ? '初始观测'
+        : s.compared?.length
+          ? '两种解释对照'
+          : s.entryId && s.build?.routes?.[s.build.choice]?.label
+            ? s.build.routes[s.build.choice].label + '检验'
+            : title.replace(/^检验「(.*)」$/, '$1');
+    b.title = code + ' · ' + title + (Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
+    b.setAttribute('aria-label', b.title);
+    b.style.left = x(i) / 10 + '%';
+    b.style.top = y(i) + 'px';
+    b.append(el('span', 'cb-state-dot', code), el('span', 'cb-state-caption', caption));
+    if (Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', 'Q ' + s.q.toFixed(2)));
+    canvas.append(b);
+    buttons.set(i, b);
+  }
+  const legend = el('div', 'cb-tree-legend');
+  legend.append(el('span', 'cb-key-active', '当前路径'), el('span', 'cb-key-other', '其他分支'));
+  if (walk.length) legend.append(el('span', 'cb-key-guide', '导览主线'));
+  if (comparisons.some((c) => c.length)) legend.append(el('span', 'cb-key-merge', '对照来源'));
+  frame.setAttribute('aria-label', '推演状态和分支');
+  frame.append(canvas);
+  chart.append(frame, legend);
+  layout.append(chart, side);
+  panel.append(layout);
+  const code = stateCode(current, selected);
+  side.append(
+    el('div', 'cb-tree-kicker', '当前状态 · ' + code),
+    el('h3', 'cb-tree-title', current.title || code),
+  );
+  if (current.compared?.length)
+    side.append(el('p', 'cb-tree-origin', '对照来源：' + current.compared.join('、')));
+  else if (tree.parents[selected] >= 0)
+    side.append(
+      el(
+        'p',
+        'cb-tree-origin',
+        '来自上一步：' + stateCode(states[tree.parents[selected]], tree.parents[selected]),
+      ),
+    );
+  const desc = (current.assessment || current.diagnosis || '').split('\n')[0];
+  if (desc) side.append(el('p', 'cb-tree-summary', desc));
+  if (Number.isFinite(current.q))
+    side.append(el('p', 'cb-tree-origin', '原案例搜索评分 Q = ' + current.q.toFixed(2)));
+  if (showGraph) side.append(action('查看这一步的知识图', showGraph, 'cb-inspect-state'));
+  frame.scrollLeft = memory.treeLeft || 0;
+  frame.scrollTop = memory.treeTop || 0;
+  const selectedButton = buttons.get(selected);
+  if (!memory.treeVisited || memory.focusTree) {
+    const left = selectedButton.offsetLeft,
+      top = selectedButton.offsetTop;
+    if (left < frame.scrollLeft + 48 || left > frame.scrollLeft + frame.clientWidth - 48)
+      frame.scrollLeft = left - frame.clientWidth / 2;
+    if (top < frame.scrollTop + 18 || top > frame.scrollTop + frame.clientHeight - 48)
+      frame.scrollTop = top - frame.clientHeight / 2;
+    if (memory.focusTree) selectedButton.focus({preventScroll: true});
+    memory.focusTree = false;
+    memory.treeVisited = true;
+  }
+  frame.onscroll = () => {
+    memory.treeLeft = frame.scrollLeft;
+    memory.treeTop = frame.scrollTop;
+  };
+}
+
 const signature = (values) => JSON.stringify(values.map((v) => v ?? null));
 function groupDiff(current, prior, key, content, name) {
   const before = new Map(prior.map((n) => [key(n), n])),
@@ -179,7 +399,9 @@ export function mountCasebook(host, options) {
     tree = hierarchy(states);
   const parent = tree.parents[index] >= 0 ? states[tree.parents[index]] : null;
   const key = String(states[0].id) + '|' + (sourceUrl || '') + '|' + String(states[0].title || '');
-  const memory = last?.key === key ? last.memory : {panel: null, filter: 'all', changes: false};
+  const memory = options.memory || (last?.key === key ? last.memory : {});
+  if (!('panel' in memory))
+    Object.assign(memory, {panel: 'history', filter: 'all', changes: false});
   const wrapper = el('section', 'casebook'),
     bar = el('div', 'cb-bar'),
     detail = el('div', 'cb-detail');
@@ -203,7 +425,7 @@ export function mountCasebook(host, options) {
     modes.set(type, b);
     return b;
   }
-  const timeline = modeButton('history', '推演历程', 'cb-tree-toggle');
+  const timeline = modeButton('history', '推演树', 'cb-tree-toggle');
   const nav = el('div', 'cb-version-nav');
   const prev = action(
     '‹',
@@ -268,32 +490,7 @@ export function mountCasebook(host, options) {
   host.replaceChildren(wrapper);
 
   function historyPanel() {
-    const treeList = el('ol', 'cb-history');
-    treeList.setAttribute('aria-label', '推演状态和分支');
-    for (const {i, depth} of tree.order) {
-      const s = states[i],
-        item = el('li', 'cb-row'),
-        row = action('', () => onSelectState?.(i), 'cb-version-item');
-      row.disabled = !onSelectState;
-      row.style.setProperty('--cb-depth', Math.min(depth, 6));
-      if (i === index) row.setAttribute('aria-current', 'step');
-      if (tree.parents[i] === index) row.dataset.child = 'true';
-      row.append(
-        el('span', 'cb-rail-dot'),
-        el('span', 'cb-code', stateCode(s, i)),
-        el('span', 'cb-row-title', s.title || '未命名状态'),
-      );
-      if (tree.parents[i] >= 0)
-        row.append(
-          el('span', 'cb-parent', '源于 ' + stateCode(states[tree.parents[i]], tree.parents[i])),
-        );
-      if (walk.includes(String(s.id))) row.append(el('span', 'cb-path', '导览路径'));
-      if (tree.children[i].length > 1)
-        row.append(el('span', 'cb-branch-count', tree.children[i].length + ' 个子分支'));
-      item.append(row);
-      treeList.append(item);
-    }
-    detail.append(treeList);
+    renderBranchTree(detail, states, tree, index, onSelectState, memory, options.onShowGraph, walk);
   }
   function assessmentPanel() {
     const columns = el('div', 'cb-columns'),

@@ -40,7 +40,7 @@ const $ = (s) => document.querySelector(s),
 let active = null;
 let capabilities = {};
 const outlines = new Map();
-let bookView, bookKey;
+let bookView, bookKey, bookSession, bookMemory;
 const allStates = (s) => statesOf(s, plutoCase.states);
 const stateOf = (s) => currentState(s, plutoCase.states);
 function page(s) {
@@ -429,6 +429,10 @@ function drawCasebook(s) {
   const states = allStates(s),
     selected = stateOf(s),
     host = $('#caseSummary');
+  if (bookSession !== s?.id) {
+    bookSession = s?.id;
+    bookMemory = {};
+  }
   const newKey = s?.id + ':' + selected?.id + ':' + states.length;
   if (bookKey === newKey) return;
   bookKey = newKey;
@@ -525,6 +529,8 @@ function drawCasebook(s) {
   const book = el('div');
   host.append(section, book);
   bookView = mountCasebook(book, {
+    memory: bookMemory,
+    onShowGraph: () => $('#graphSpace').scrollIntoView({block: 'start'}),
     states,
     index: states.indexOf(selected),
     isReference: ref && plutoCase.states.some((st) => st.id === selected.id),
