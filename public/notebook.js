@@ -1,7 +1,8 @@
 function base64(text) {
   const bytes = new TextEncoder().encode(text);
   let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 }
 
@@ -278,141 +279,290 @@ def derive(program):
     return [{'query':s,'derived':a in facts} for s,a in qs]`;
 
 function lines(source) {
-  return source.trim().split('\n').map((s,i,arr)=>i===arr.length-1?s:s+'\n');
+  return source
+    .trim()
+    .split('\n')
+    .map((s, i, arr) => (i === arr.length - 1 ? s : s + '\n'));
 }
 
-export function notebook(result, overrides={}) {
-  const data = base64(JSON.stringify({result,overrides}));
+export function notebook(result, overrides = {}) {
+  const data = base64(JSON.stringify({result, overrides}));
   const cells = [];
-  function cell(type,text) {
-    const item = {cell_type:type,id:'section-'+(cells.length+1),metadata:{},source:lines(text)};
-    if (type==='code') Object.assign(item,{execution_count:null,outputs:[]});
+  function cell(type, text) {
+    const item = {
+      cell_type: type,
+      id: 'section-' + (cells.length + 1),
+      metadata: {},
+      source: lines(text),
+    };
+    if (type === 'code') Object.assign(item, {execution_count: null, outputs: []});
     cells.push(item);
   }
-  cell('markdown','# 科学计算报告\n\n从上到下执行各单元。数值计算、量纲检查和规则检验使用 Python 标准库。可选图表使用 Matplotlib。');
-  cell('code',`import base64, json\npayload = json.loads(base64.b64decode('${data}'))\nresult = payload['result']\nprint(result.get('title','科学计算报告'))\nprint(result.get('answer',''))\nfor item in result.get('limits') or []: print('适用边界：', item)\nfor item in result.get('evidence') or []: print('来源：', item)\nfor item in (result.get('model') or {}).get('assumptions') or []: print('模型假设：',item)`);
+  cell(
+    'markdown',
+    '# 科学计算报告\n\n从上到下执行各单元。数值计算、量纲检查和规则检验使用 Python 标准库。可选图表使用 Matplotlib。',
+  );
+  cell(
+    'code',
+    `import base64, json\npayload = json.loads(base64.b64decode('${data}'))\nresult = payload['result']\nprint(result.get('title','科学计算报告'))\nprint(result.get('answer',''))\nfor item in result.get('limits') or []: print('适用边界：', item)\nfor item in result.get('evidence') or []: print('来源：', item)\nfor item in (result.get('model') or {}).get('assumptions') or []: print('模型假设：',item)`,
+  );
   if (result.model) {
-    cell('markdown','## 可执行模型\n\n参数值采用各自声明的单位，公式在 SI 制中计算。编辑下列 overrides 后重新运行后续单元。');
-    cell('code',`model = result['model']\noverrides = dict(payload['overrides'])\nfor p in model.get('parameters',[]):\n    print(p['id'], p.get('label',p['id']), overrides.get(p['id'],p['value']), p['unit'])\n# 例如 overrides['L'] = 1.5 可改变包含摆长 L 的模型。`);
-    cell('code',pythonSolver);
-    cell('code',`rows, checks = simulate(model,overrides)\nprint('采样点数',len(rows))\nprint('首点',rows[0])\nprint('末点',rows[-1])\nfor item in checks: print('通过' if item['passed'] else '未通过',item)\nif not checks: print('模型没有声明采样检验。')`);
-    cell('code',`try:\n    import matplotlib.pyplot as plt\nexcept ImportError:\n    print('当前环境没有 Matplotlib。全部计算数据位于 rows。')\nelse:\n    axis = model['axis']\n    fields = (model.get('states') or []) + (model.get('outputs') or [])\n    field = fields[0]  # 可替换为 fields 中的其他输出量。\n    plt.plot([r[axis['id']] for r in rows],[r[field['id']] for r in rows])\n    plt.xlabel(axis['id']+' ['+axis['unit']+']'); plt.ylabel(field['id']+' ['+field['unit']+']')\n    plt.grid(); plt.show()`);
+    cell(
+      'markdown',
+      '## 可执行模型\n\n参数值采用各自声明的单位，公式在 SI 制中计算。编辑下列 overrides 后重新运行后续单元。',
+    );
+    cell(
+      'code',
+      `model = result['model']\noverrides = dict(payload['overrides'])\nfor p in model.get('parameters',[]):\n    print(p['id'], p.get('label',p['id']), overrides.get(p['id'],p['value']), p['unit'])\n# 例如 overrides['L'] = 1.5 可改变包含摆长 L 的模型。`,
+    );
+    cell('code', pythonSolver);
+    cell(
+      'code',
+      `rows, checks = simulate(model,overrides)\nprint('采样点数',len(rows))\nprint('首点',rows[0])\nprint('末点',rows[-1])\nfor item in checks: print('通过' if item['passed'] else '未通过',item)\nif not checks: print('模型没有声明采样检验。')`,
+    );
+    cell(
+      'code',
+      `try:\n    import matplotlib.pyplot as plt\nexcept ImportError:\n    print('当前环境没有 Matplotlib。全部计算数据位于 rows。')\nelse:\n    axis = model['axis']\n    fields = (model.get('states') or []) + (model.get('outputs') or [])\n    field = fields[0]  # 可替换为 fields 中的其他输出量。\n    plt.plot([r[axis['id']] for r in rows],[r[field['id']] for r in rows])\n    plt.xlabel(axis['id']+' ['+axis['unit']+']'); plt.ylabel(field['id']+' ['+field['unit']+']')\n    plt.grid(); plt.show()`,
+    );
   }
   if (result.logic || result.algebra?.length) {
-    cell('markdown','## 符号检验\n\n对规则取有限正 Horn 闭包，对有理系数多项式比较精确系数。');
-    if (!result.model) cell('code',"import re\ndef require(cond,message):\n    if not cond: raise ValueError(message)");
-    cell('code',methodology);
-    cell('code',`if result.get('logic'):\n    print('逻辑程序',result['logic'])\n    logic_checks=derive(result['logic'])\n    for item in logic_checks: print(item)\nalgebra_checks=[]\nfor eq in result.get('algebra') or []:\n    item=check_identity(eq['left'],eq['right']); algebra_checks.append(item); print(eq.get('label','恒等式'),item)`);
+    cell('markdown', '## 符号检验\n\n对规则取有限正 Horn 闭包，对有理系数多项式比较精确系数。');
+    if (!result.model)
+      cell(
+        'code',
+        'import re\ndef require(cond,message):\n    if not cond: raise ValueError(message)',
+      );
+    cell('code', methodology);
+    cell(
+      'code',
+      `if result.get('logic'):\n    print('逻辑程序',result['logic'])\n    logic_checks=derive(result['logic'])\n    for item in logic_checks: print(item)\nalgebra_checks=[]\nfor eq in result.get('algebra') or []:\n    item=check_identity(eq['left'],eq['right']); algebra_checks.append(item); print(eq.get('label','恒等式'),item)`,
+    );
   }
-  return {nbformat:4,nbformat_minor:5,metadata:{kernelspec:{name:'python3',display_name:'Python 3',language:'python'},language_info:{name:'python'}},cells};
+  return {
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {
+      kernelspec: {name: 'python3', display_name: 'Python 3', language: 'python'},
+      language_info: {name: 'python'},
+    },
+    cells,
+  };
 }
 
 function renderOffline(payload, evaluate, infer, identity) {
-  const {result,overrides} = payload;
+  const {result, overrides} = payload;
   const main = document.querySelector('main');
-  function add(tag,parent,txt) {
-    const el=document.createElement(tag);
-    if (txt !== undefined) el.textContent=String(txt);
+  function add(tag, parent, txt) {
+    const el = document.createElement(tag);
+    if (txt !== undefined) el.textContent = String(txt);
     parent.append(el);
     return el;
   }
   function section(title) {
-    const sec=add('section',main);
-    add('h2',sec,title);
+    const sec = add('section', main);
+    add('h2', sec, title);
     return sec;
   }
-  document.title=result.title || '象理科学报告';
-  add('h1',main,document.title);
-  if (result.answer) add('p',main,result.answer);
+  document.title = result.title || '象理科学报告';
+  add('h1', main, document.title);
+  if (result.answer) add('p', main, result.answer);
   if (result.model) {
-    const model=result.model, sec=section('可执行模型');
-    for (const assumption of model.assumptions||[]) add('p',sec,assumption);
-    const forms=add('form',sec), fields=[];
-    const controls=add('div',forms); controls.className='controls';
-    for (const p of model.parameters||[]) {
-      const label=add('label',controls,(p.label||p.id)+' · '+p.unit);
-      const field=add('input',label);
-      field.type='number'; field.step='any'; field.required=true; field.value=overrides[p.id]??p.value;
-      if (p.min!==undefined) field.min=String(p.min);
-      if (p.max!==undefined) field.max=String(p.max);
-      fields.push([p.id,field]);
+    const model = result.model,
+      sec = section('可执行模型');
+    for (const assumption of model.assumptions || []) add('p', sec, assumption);
+    const forms = add('form', sec),
+      fields = [];
+    const controls = add('div', forms);
+    controls.className = 'controls';
+    for (const p of model.parameters || []) {
+      const label = add('label', controls, (p.label || p.id) + ' · ' + p.unit);
+      const field = add('input', label);
+      field.type = 'number';
+      field.step = 'any';
+      field.required = true;
+      field.value = overrides[p.id] ?? p.value;
+      if (p.min !== undefined) field.min = String(p.min);
+      if (p.max !== undefined) field.max = String(p.max);
+      fields.push([p.id, field]);
     }
-    add('button',forms,'重新计算').type='submit';
-    const display=add('div',sec);
-    const run=()=>{
+    add('button', forms, '重新计算').type = 'submit';
+    const display = add('div', sec);
+    const run = () => {
       display.replaceChildren();
-      const values=Object.fromEntries(fields.map(([id,el])=>[id,el.valueAsNumber]));
-      const r=evaluate(model,values);
-      if (!r.ok) { add('p',display,r.errors.join('\n')); return; }
-      add('h3',display,'计算曲线');
-      const label=add('label',display,'纵轴变量'), choose=add('select',label);
-      const [x,...ys]=r.columns;
-      for(const y of ys){const opt=add('option',choose,y.label+' · '+y.unit);opt.value=y.id;}
-      const chart=add('div',display);
+      const values = Object.fromEntries(fields.map(([id, el]) => [id, el.valueAsNumber]));
+      const r = evaluate(model, values);
+      if (!r.ok) {
+        add('p', display, r.errors.join('\n'));
+        return;
+      }
+      add('h3', display, '计算曲线');
+      const label = add('label', display, '纵轴变量'),
+        choose = add('select', label);
+      const [x, ...ys] = r.columns;
+      for (const y of ys) {
+        const opt = add('option', choose, y.label + ' · ' + y.unit);
+        opt.value = y.id;
+      }
+      const chart = add('div', display);
       function draw() {
         chart.replaceChildren();
-        const ns='http://www.w3.org/2000/svg', node=(tag,attrs,parent)=>{
-          const el=document.createElementNS(ns,tag);
-          for (const [key,val] of Object.entries(attrs)) el.setAttribute(key,String(val));
-          parent.append(el); return el;
-        };
-        const y=ys.find(q=>q.id===choose.value), xs=r.rows.map(v=>v[x.id]), vals=r.rows.map(v=>v[y.id]);
-        const xmin=xs[0], xmax=xs.at(-1), ymin=Math.min(...vals), ymax=Math.max(...vals);
-        const svg=node('svg',{viewBox:'0 0 720 270',role:'img','aria-label':y.label+' 在 '+x.label+' 上的变化'},chart);
-        for(let i=0;i<5;i++){
-          const yy=24+i*46;
-          node('line',{x1:80,x2:690,y1:yy,y2:yy,stroke:'#dce4de'},svg);
-          const t=node('text',{x:72,y:yy+4,'text-anchor':'end'},svg);
-          t.textContent=Number((ymax-(ymax-ymin)*i/4).toPrecision(4));
+        const ns = 'http://www.w3.org/2000/svg',
+          node = (tag, attrs, parent) => {
+            const el = document.createElementNS(ns, tag);
+            for (const [key, val] of Object.entries(attrs)) el.setAttribute(key, String(val));
+            parent.append(el);
+            return el;
+          };
+        const y = ys.find((q) => q.id === choose.value),
+          xs = r.rows.map((v) => v[x.id]),
+          vals = r.rows.map((v) => v[y.id]);
+        const xmin = xs[0],
+          xmax = xs.at(-1),
+          ymin = Math.min(...vals),
+          ymax = Math.max(...vals);
+        const svg = node(
+          'svg',
+          {
+            viewBox: '0 0 720 270',
+            role: 'img',
+            'aria-label': y.label + ' 在 ' + x.label + ' 上的变化',
+          },
+          chart,
+        );
+        for (let i = 0; i < 5; i++) {
+          const yy = 24 + i * 46;
+          node('line', {x1: 80, x2: 690, y1: yy, y2: yy, stroke: '#dce4de'}, svg);
+          const t = node('text', {x: 72, y: yy + 4, 'text-anchor': 'end'}, svg);
+          t.textContent = Number((ymax - ((ymax - ymin) * i) / 4).toPrecision(4));
         }
-        const pts=xs.map((v,i)=>(80+(v-xmin)/(xmax-xmin)*610)+','+(ymax===ymin?116:208-(vals[i]-ymin)/(ymax-ymin)*184)).join(' ');
-        node('polyline',{points:pts,fill:'none',stroke:'#236844','stroke-width':2.5},svg);
-        node('text',{x:80,y:231},svg).textContent=String(xmin);
-        node('text',{x:690,y:231,'text-anchor':'end'},svg).textContent=String(xmax);
-        node('text',{x:385,y:252,'text-anchor':'middle'},svg).textContent=x.label+' ['+x.unit+']';
-        add('p',chart,'共 '+r.rows.length+' 个采样点。'+y.label+'的末值为 '+r.rows.at(-1)[y.id].toPrecision(7)+' '+y.unit+'。');
+        const pts = xs
+          .map(
+            (v, i) =>
+              80 +
+              ((v - xmin) / (xmax - xmin)) * 610 +
+              ',' +
+              (ymax === ymin ? 116 : 208 - ((vals[i] - ymin) / (ymax - ymin)) * 184),
+          )
+          .join(' ');
+        node('polyline', {points: pts, fill: 'none', stroke: '#236844', 'stroke-width': 2.5}, svg);
+        node('text', {x: 80, y: 231}, svg).textContent = String(xmin);
+        node('text', {x: 690, y: 231, 'text-anchor': 'end'}, svg).textContent = String(xmax);
+        node('text', {x: 385, y: 252, 'text-anchor': 'middle'}, svg).textContent =
+          x.label + ' [' + x.unit + ']';
+        add(
+          'p',
+          chart,
+          '共 ' +
+            r.rows.length +
+            ' 个采样点。' +
+            y.label +
+            '的末值为 ' +
+            r.rows.at(-1)[y.id].toPrecision(7) +
+            ' ' +
+            y.unit +
+            '。',
+        );
       }
-      choose.addEventListener('change',draw); draw();
-      add('h3',display,'采样检验');
-      if (!r.checks.length) add('p',display,'模型没有声明采样检验。');
-      for (const c of r.checks) add('p',display,(c.passed?'通过 · ':'未通过 · ')+c.label+'\n'+c.detail);
-      const details=add('details',display); add('summary',details,'查看当前参数和方程');
-      add('pre',details,JSON.stringify({model,overrides:values},null,2));
+      choose.addEventListener('change', draw);
+      draw();
+      add('h3', display, '采样检验');
+      if (!r.checks.length) add('p', display, '模型没有声明采样检验。');
+      for (const c of r.checks)
+        add('p', display, (c.passed ? '通过 · ' : '未通过 · ') + c.label + '\n' + c.detail);
+      const details = add('details', display);
+      add('summary', details, '查看当前参数和方程');
+      add('pre', details, JSON.stringify({model, overrides: values}, null, 2));
     };
-    forms.addEventListener('submit',event=>{event.preventDefault();run();}); run();
+    forms.addEventListener('submit', (event) => {
+      event.preventDefault();
+      run();
+    });
+    run();
   }
   if (result.logic) {
-    const sec=section('逻辑推理');
+    const sec = section('逻辑推理');
     try {
-      const r=infer(result.logic);
-      for(const q of r.queries) add('p',sec,(q.derived?'已推出 · ':'未推出 · ')+q.query);
-      const details=add('details',sec);add('summary',details,'查看事实、规则与推导依据');add('pre',details,JSON.stringify({program:result.logic,facts:r.facts},null,2));
-    }catch(e){add('p',sec,e.message);}
+      const r = infer(result.logic);
+      for (const q of r.queries) add('p', sec, (q.derived ? '已推出 · ' : '未推出 · ') + q.query);
+      const details = add('details', sec);
+      add('summary', details, '查看事实、规则与推导依据');
+      add('pre', details, JSON.stringify({program: result.logic, facts: r.facts}, null, 2));
+    } catch (e) {
+      add('p', sec, e.message);
+    }
   }
-  if(result.algebra?.length){
-    const sec=section('多项式恒等检验');
-    for(const eq of result.algebra) {
-      try {const c=identity(eq.left,eq.right);add('p',sec,(c.proved?'恒等式成立 · ':'有非零余项 · ')+(eq.label||'恒等式')+'\n'+eq.left+' = '+eq.right+'\n差式：'+c.residual);}
-      catch(e){add('p',sec,e.message);}
+  if (result.algebra?.length) {
+    const sec = section('多项式恒等检验');
+    for (const eq of result.algebra) {
+      try {
+        const c = identity(eq.left, eq.right);
+        add(
+          'p',
+          sec,
+          (c.proved ? '恒等式成立 · ' : '有非零余项 · ') +
+            (eq.label || '恒等式') +
+            '\n' +
+            eq.left +
+            ' = ' +
+            eq.right +
+            '\n差式：' +
+            c.residual,
+        );
+      } catch (e) {
+        add('p', sec, e.message);
+      }
     }
   }
   if (result.evidence?.length) {
-    const sec=section('来源与原文');
-    for (const ev of result.evidence) {add('h3',sec,ev.file);add('blockquote',sec,ev.quote);if(ev.note)add('p',sec,ev.note);}
+    const sec = section('来源与原文');
+    for (const ev of result.evidence) {
+      add('h3', sec, ev.file);
+      add('blockquote', sec, ev.quote);
+      if (ev.note) add('p', sec, ev.note);
+    }
   }
-  if (result.limits?.length) {const sec=section('适用边界');for(const note of result.limits)add('p',sec,note);}
+  if (result.limits?.length) {
+    const sec = section('适用边界');
+    for (const note of result.limits) add('p', sec, note);
+  }
 }
 
-export async function portableReport(result,overrides={}) {
-  const assets=[['engine','evaluate'],['logic','infer'],['algebra','identity']];
-  const code=await Promise.all(assets.map(async ([file,entry])=>{
-    const response=await fetch('/'+file+'.js');
-    if (!response.ok) throw Error('报告打包时无法读取 '+file);
-    const source=await response.text();
-    if(!source.includes('export function '+entry+'(')||/<\/script\b/i.test(source)) throw Error('计算模块校验失败：'+file);
-    return 'const '+entry+'=(()=>{\n'+source.replace('export function '+entry+'(','function '+entry+'(')+'\nreturn '+entry+';})();';
-  }));
-  const data=base64(JSON.stringify({result,overrides}));
-  const styles='*{box-sizing:border-box}body{background:#f4f6f3;color:#1d3025;font:16px/1.7 system-ui,sans-serif;margin:0}main{max-width:880px;margin:24px auto;background:white;padding:32px 44px;border:1px solid #dce4de;border-radius:16px}h1{font-size:clamp(24px,4vw,38px)}section{border-top:1px solid #dce4de;margin-top:24px}h2{font-size:23px}h3{font-size:17px}p,blockquote,pre{white-space:pre-wrap;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:12px}label{display:grid;gap:4px;font-size:14px}input,button,select{font:inherit;padding:7px 10px;border:1px solid #a9b4ac;border-radius:6px}input{width:135px}button{margin:14px 0;background:#20563a;color:white;cursor:pointer}svg{width:100%;height:auto;display:block}svg text{font:14px system-ui;fill:#344d3b}summary{cursor:pointer}blockquote{border-left:3px solid #559567;padding-left:12px;margin-left:0}pre{background:#f2f5f1;padding:12px}@media(max-width:640px){main{margin:0;padding:20px;border:none;border-radius:0}}';
-  return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>象理科学报告</title><style>'+styles+'</style><main></main><script>'+code.join('\n')+'\n('+renderOffline.toString()+')(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("'+data+'"),c=>c.charCodeAt(0)))),evaluate,infer,identity);<\/script></html>';
+export async function portableReport(result, overrides = {}) {
+  const assets = [
+    ['engine', 'evaluate'],
+    ['logic', 'infer'],
+    ['algebra', 'identity'],
+  ];
+  const code = await Promise.all(
+    assets.map(async ([file, entry]) => {
+      const response = await fetch('/' + file + '.js');
+      if (!response.ok) throw Error('报告打包时无法读取 ' + file);
+      const source = await response.text();
+      if (!source.includes('export function ' + entry + '(') || /<\/script\b/i.test(source))
+        throw Error('计算模块校验失败：' + file);
+      return (
+        'const ' +
+        entry +
+        '=(()=>{\n' +
+        source.replace('export function ' + entry + '(', 'function ' + entry + '(') +
+        '\nreturn ' +
+        entry +
+        ';})();'
+      );
+    }),
+  );
+  const data = base64(JSON.stringify({result, overrides}));
+  const styles =
+    '*{box-sizing:border-box}body{background:#f4f6f3;color:#1d3025;font:16px/1.7 system-ui,sans-serif;margin:0}main{max-width:880px;margin:24px auto;background:white;padding:32px 44px;border:1px solid #dce4de;border-radius:16px}h1{font-size:clamp(24px,4vw,38px)}section{border-top:1px solid #dce4de;margin-top:24px}h2{font-size:23px}h3{font-size:17px}p,blockquote,pre{white-space:pre-wrap;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:12px}label{display:grid;gap:4px;font-size:14px}input,button,select{font:inherit;padding:7px 10px;border:1px solid #a9b4ac;border-radius:6px}input{width:135px}button{margin:14px 0;background:#20563a;color:white;cursor:pointer}svg{width:100%;height:auto;display:block}svg text{font:14px system-ui;fill:#344d3b}summary{cursor:pointer}blockquote{border-left:3px solid #559567;padding-left:12px;margin-left:0}pre{background:#f2f5f1;padding:12px}@media(max-width:640px){main{margin:0;padding:20px;border:none;border-radius:0}}';
+  return (
+    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>象理科学报告</title><style>' +
+    styles +
+    '</style><main></main><script>' +
+    code.join('\n') +
+    '\n(' +
+    renderOffline.toString() +
+    ')(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("' +
+    data +
+    '"),c=>c.charCodeAt(0)))),evaluate,infer,identity);<\/script></html>'
+  );
 }

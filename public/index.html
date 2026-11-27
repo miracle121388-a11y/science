@@ -1,94 +1,228 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f5f3">
-  <meta name="description" content="象理科学工作台，将科学问题转化为可计算、可验证的模型。">
-  <title>象理 · 科学工作台</title>
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/research.css">
-  <link rel="stylesheet" href="/studio.css">
-</head>
-<body>
-  <header class="mast">
-    <button class="identity" id="homeBrand" title="返回研究工作台"><span class="brand-mark"></span><b>象理</b><span class="brand-en">XIANG LI</span></button>
-    <nav aria-label="主导航"><button id="workHome" class="selected">研究工作台</button><button id="examples">科学示例</button><button id="modelLibrary">符号模型库</button></nav>
-    <div class="header-end"><button data-toggle="rail"><i data-icon="history"></i><span>研究历史</span></button><span class="monogram" title="个人工作区">研</span></div>
-  </header>
-  <main class="studio">
-    <div class="project-bar"><div><div class="crumb"><span>研究空间</span><b>/</b><span id="domain">天体力学</span></div>
-      <h1 id="projectTitle">从轨道残差到海王星的发现</h1></div>
-      <div class="project-actions"><button data-toggle="files" class="file-toggle"><i data-icon="folder"></i>研究资料<span id="fileCount">0</span></button><button id="newSession" class="create-btn"><i data-icon="plus"></i>新建研究</button></div></div>
-    <div class="tabbar"><div role="tablist"><button id="graphTab" role="tab" aria-selected="true"><i data-icon="graph"></i>知识图谱</button><button id="chatTab" role="tab" aria-selected="false"><i data-icon="notebook"></i>研究记录</button></div><div class="workspace-mode"><button type="button" id="graphTools" title="编辑或导出知识图">编辑图谱</button><span class="live-dot"></span><span id="sessionTitle">研究工作台</span></div></div>
-    <section id="graphSpace" aria-label="领域知识图"><div id="graphHost"></div></section>
-    <section id="recordSpace" hidden aria-label="研究记录"><div id="messages" role="log" aria-live="polite"></div></section>
-    <section class="compose-zone"><div class="compose-heading"><span><i data-icon="wand"></i>研究助手</span><button id="taskMenu">研究工具 <i data-icon="chevron"></i></button></div>
-                <form id="composer" data-mode="act" data-depth="standard" autocomplete="off">
-              <textarea id="prompt" name="question" rows="2" aria-label="研究问题" placeholder="提出科学问题，或选中图中的节点继续推理…"></textarea>
-              <div class="composer-tools">
-                <div class="modes" aria-label="工作模式">
-                  <button type="button" id="modeAct" data-mode="act" aria-pressed="true"><i data-icon="wand"></i>直接执行</button>
-                  <button type="button" id="modePlan" data-mode="plan" aria-pressed="false"><i data-icon="clipboard"></i>规划与验证</button>
-                </div>
-                <div class="send-tools">
-                  <div class="settings-wrap">
-                    <button type="button" id="settingsBtn" aria-haspopup="true" aria-expanded="false" aria-controls="settingsMenu"><i data-icon="sliders"></i><span id="modelName">DeepSeek</span><span class="depth-label"> · 标准</span><i data-icon="chevron"></i></button>
-                    <div class="settings-menu" id="settingsMenu" hidden>
-                      <h3>回答详略</h3>
-                      <button type="button" data-depth="standard" aria-pressed="true">标准<span>聚焦核心步骤与结论</span></button>
-                      <button type="button" data-depth="detailed" aria-pressed="false">详细<span>展开推导与假设说明</span></button>
-                    </div>
-                  </div>
-                  <button id="send" type="submit" title="提交问题" aria-label="提交问题"><i data-icon="arrow"></i></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f5f3" />
+    <meta name="description" content="象理科学工作台，将科学问题转化为可计算、可验证的模型。" />
+    <title>象理 · 科学工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/research.css" />
+    <link rel="stylesheet" href="/studio.css" />
+  </head>
+  <body>
+    <header class="mast">
+      <button class="identity" id="homeBrand" title="返回研究工作台">
+        <span class="brand-mark"></span><b>象理</b><span class="brand-en">XIANG LI</span>
+      </button>
+      <nav aria-label="主导航">
+        <button id="workHome" class="selected">研究工作台</button
+        ><button id="examples">科学示例</button><button id="modelLibrary">符号模型库</button>
+      </nav>
+      <div class="header-end">
+        <button data-toggle="rail"><i data-icon="history"></i><span>研究历史</span></button
+        ><span class="monogram" title="个人工作区">研</span>
+      </div>
+    </header>
+    <main class="studio">
+      <div class="project-bar">
+        <div>
+          <div class="crumb"><span>研究空间</span><b>/</b><span id="domain">天体力学</span></div>
+          <h1 id="projectTitle">从轨道残差到海王星的发现</h1>
+        </div>
+        <div class="project-actions">
+          <button data-toggle="files" class="file-toggle">
+            <i data-icon="folder"></i>研究资料<span id="fileCount">0</span></button
+          ><button id="newSession" class="create-btn"><i data-icon="plus"></i>新建研究</button>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div role="tablist">
+          <button id="graphTab" role="tab" aria-selected="true">
+            <i data-icon="graph"></i>知识图谱</button
+          ><button id="chatTab" role="tab" aria-selected="false">
+            <i data-icon="notebook"></i>研究记录
+          </button>
+        </div>
+        <div class="workspace-mode">
+          <button type="button" id="graphTools" title="编辑或导出知识图">编辑图谱</button
+          ><span class="live-dot"></span><span id="sessionTitle">研究工作台</span>
+        </div>
+      </div>
+      <section id="graphSpace" aria-label="领域知识图"><div id="graphHost"></div></section>
+      <section id="recordSpace" hidden aria-label="研究记录">
+        <div id="messages" role="log" aria-live="polite"></div>
+      </section>
+      <section class="compose-zone">
+        <div class="compose-heading">
+          <span><i data-icon="wand"></i>研究助手</span
+          ><button id="taskMenu">研究工具 <i data-icon="chevron"></i></button>
+        </div>
+        <form id="composer" data-mode="act" data-depth="standard" autocomplete="off">
+          <textarea
+            id="prompt"
+            name="question"
+            rows="2"
+            aria-label="研究问题"
+            placeholder="提出科学问题，或选中图中的节点继续推理…"
+          ></textarea>
+          <div class="composer-tools">
+            <div class="modes" aria-label="工作模式">
+              <button type="button" id="modeAct" data-mode="act" aria-pressed="true">
+                <i data-icon="wand"></i>直接执行
+              </button>
+              <button type="button" id="modePlan" data-mode="plan" aria-pressed="false">
+                <i data-icon="clipboard"></i>规划与验证
+              </button>
+            </div>
+            <div class="send-tools">
+              <div class="settings-wrap">
+                <button
+                  type="button"
+                  id="settingsBtn"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  aria-controls="settingsMenu"
+                >
+                  <i data-icon="sliders"></i><span id="modelName">DeepSeek</span
+                  ><span class="depth-label"> · 标准</span><i data-icon="chevron"></i>
+                </button>
+                <div class="settings-menu" id="settingsMenu" hidden>
+                  <h3>回答详略</h3>
+                  <button type="button" data-depth="standard" aria-pressed="true">
+                    标准<span>聚焦核心步骤与结论</span>
+                  </button>
+                  <button type="button" data-depth="detailed" aria-pressed="false">
+                    详细<span>展开推导与假设说明</span>
+                  </button>
                 </div>
               </div>
-            </form>
-</section>
-  </main>
-  <aside class="rail panel-drawer" id="rail"><div class="drawer-head"><h2>研究历史</h2><button data-toggle="rail" aria-label="关闭历史">×</button></div><div id="sessions"></div><div class="drawer-actions"><button data-guide="overview">工作台指南</button></div></aside>
-          <aside class="files" id="files" aria-label="会话文件">
-          <div class="file-head">
-            <div class="file-title"><h2>会话文件</h2><button type="button" class="icon-btn mobile-close" data-toggle="files" aria-label="关闭文件"><i data-icon="close"></i></button></div>
-            <div class="upload-row"><label for="fileInput" class="upload"><i data-icon="clip"></i>添加文件</label><span>或拖放到此处</span></div>
-            <input type="file" multiple id="fileInput" class="file-input">
-          </div>
-          <div class="file-scroll"><div id="fileList"><p class="file-hint">你添加的资料和象理生成的文件会显示在这里。</p></div></div>
-          <div class="runtime">
-            <div class="runtime-title"><strong>计算环境</strong><span id="status">待运行</span></div>
-            <p>符号建模与数值计算</p>
-            <button type="button" data-guide="runtime">查看运行说明<i data-icon="info"></i></button>
-          </div>
-        </aside>
-
-  <button type="button" class="scrim" aria-label="关闭侧栏" hidden></button>
-  <dialog class="work-dialog" id="tasksDialog"><div class="modal-head"><h2>研究工具</h2><button type="button" class="tool-btn" data-close-tools>关闭</button></div>            <div class="start-options">
-              <section class="task-group">
-                <h2>从论文开始</h2>
-                <button type="button" data-prompt="请把我上传的论文转为可交互的科学模型，列出核心变量、方程和可调参数。"><i data-icon="bookOpen"></i>把论文变成交互模型</button>
-                <button type="button" data-prompt="根据我上传的资料建立数字孪生。请说明系统边界、状态变量、参数及可观测量。"><i data-icon="copy"></i>构建数字孪生</button>
-                <button type="button" data-prompt="请核验我上传的论文中的核心结果，列出假设、复现步骤和可能的偏差。"><i data-icon="fileCheck"></i>验证论文结果</button>
-                <button type="button" data-prompt="请帮我从图表提取数据，并注明坐标轴、单位、标定方式和误差。"><i data-icon="scatter"></i>从图表提取数据</button>
-              </section>
-              <section class="task-group">
-                <h2>从课题开始</h2>
-                <button type="button" data-prompt="请讲解一个科学课题，用直观例子引入，再给出符号定义和数学表达。我的课题是："><i data-icon="cap"></i>学习一个课题</button>
-                <button type="button" data-prompt="请逐步推导下面的科学问题，给出变量、假设、计算过程和结果检验："><i data-icon="notebook"></i>推导一道习题</button>
-                <button type="button" data-prompt="请梳理以下研究主题的文献，将已知证据、方法和待验证问题分别列出："><i data-icon="library"></i>梳理研究文献</button>
-              </section>
-              <section class="task-group">
-                <h2>模拟一个系统</h2>
-                <button type="button" data-prompt="请为以下系统建立可运行的仿真模型，说明初始条件并展示参数变化后的结果："><i data-icon="atom"></i>运行系统仿真</button>
-                <button type="button" data-open-examples><i data-icon="shapes"></i>探索示例</button>
-              </section>
+              <button id="send" type="submit" title="提交问题" aria-label="提交问题">
+                <i data-icon="arrow"></i>
+              </button>
             </div>
-<div id="pythonTool"></div></dialog>
-    <dialog id="guideDialog" class="guide-dialog">
-    <div class="dialog-top"><span class="dialog-mark"><i data-icon="bookOpen"></i></span><button type="button" class="icon-btn" data-close-guide aria-label="关闭指南"><i data-icon="close"></i></button></div>
-    <h2 id="guideTitle"></h2><div id="guideContent"></div>
-    <button type="button" class="dialog-done" data-close-guide>回到工作台</button>
-  </dialog>
+          </div>
+        </form>
+      </section>
+    </main>
+    <aside class="rail panel-drawer" id="rail">
+      <div class="drawer-head">
+        <h2>研究历史</h2>
+        <button data-toggle="rail" aria-label="关闭历史">×</button>
+      </div>
+      <div id="sessions"></div>
+      <div class="drawer-actions"><button data-guide="overview">工作台指南</button></div>
+    </aside>
+    <aside class="files" id="files" aria-label="会话文件">
+      <div class="file-head">
+        <div class="file-title">
+          <h2>会话文件</h2>
+          <button
+            type="button"
+            class="icon-btn mobile-close"
+            data-toggle="files"
+            aria-label="关闭文件"
+          >
+            <i data-icon="close"></i>
+          </button>
+        </div>
+        <div class="upload-row">
+          <label for="fileInput" class="upload"><i data-icon="clip"></i>添加文件</label
+          ><span>或拖放到此处</span>
+        </div>
+        <input type="file" multiple id="fileInput" class="file-input" />
+      </div>
+      <div class="file-scroll">
+        <div id="fileList"><p class="file-hint">你添加的资料和象理生成的文件会显示在这里。</p></div>
+      </div>
+      <div class="runtime">
+        <div class="runtime-title"><strong>计算环境</strong><span id="status">待运行</span></div>
+        <p>符号建模与数值计算</p>
+        <button type="button" data-guide="runtime">查看运行说明<i data-icon="info"></i></button>
+      </div>
+    </aside>
 
-  <script type="module" src="/shell.js"></script>
-  <script type="module" src="/app.js"></script>
-</body></html>
+    <button type="button" class="scrim" aria-label="关闭侧栏" hidden></button>
+    <dialog class="work-dialog" id="tasksDialog">
+      <div class="modal-head">
+        <h2>研究工具</h2>
+        <button type="button" class="tool-btn" data-close-tools>关闭</button>
+      </div>
+      <div class="start-options">
+        <section class="task-group">
+          <h2>从论文开始</h2>
+          <button
+            type="button"
+            data-prompt="请把我上传的论文转为可交互的科学模型，列出核心变量、方程和可调参数。"
+          >
+            <i data-icon="bookOpen"></i>把论文变成交互模型
+          </button>
+          <button
+            type="button"
+            data-prompt="根据我上传的资料建立数字孪生。请说明系统边界、状态变量、参数及可观测量。"
+          >
+            <i data-icon="copy"></i>构建数字孪生
+          </button>
+          <button
+            type="button"
+            data-prompt="请核验我上传的论文中的核心结果，列出假设、复现步骤和可能的偏差。"
+          >
+            <i data-icon="fileCheck"></i>验证论文结果
+          </button>
+          <button
+            type="button"
+            data-prompt="请帮我从图表提取数据，并注明坐标轴、单位、标定方式和误差。"
+          >
+            <i data-icon="scatter"></i>从图表提取数据
+          </button>
+        </section>
+        <section class="task-group">
+          <h2>从课题开始</h2>
+          <button
+            type="button"
+            data-prompt="请讲解一个科学课题，用直观例子引入，再给出符号定义和数学表达。我的课题是："
+          >
+            <i data-icon="cap"></i>学习一个课题
+          </button>
+          <button
+            type="button"
+            data-prompt="请逐步推导下面的科学问题，给出变量、假设、计算过程和结果检验："
+          >
+            <i data-icon="notebook"></i>推导一道习题
+          </button>
+          <button
+            type="button"
+            data-prompt="请梳理以下研究主题的文献，将已知证据、方法和待验证问题分别列出："
+          >
+            <i data-icon="library"></i>梳理研究文献
+          </button>
+        </section>
+        <section class="task-group">
+          <h2>模拟一个系统</h2>
+          <button
+            type="button"
+            data-prompt="请为以下系统建立可运行的仿真模型，说明初始条件并展示参数变化后的结果："
+          >
+            <i data-icon="atom"></i>运行系统仿真
+          </button>
+          <button type="button" data-open-examples><i data-icon="shapes"></i>探索示例</button>
+        </section>
+      </div>
+      <div id="pythonTool"></div>
+    </dialog>
+    <dialog id="guideDialog" class="guide-dialog">
+      <div class="dialog-top">
+        <span class="dialog-mark"><i data-icon="bookOpen"></i></span
+        ><button type="button" class="icon-btn" data-close-guide aria-label="关闭指南">
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <h2 id="guideTitle"></h2>
+      <div id="guideContent"></div>
+      <button type="button" class="dialog-done" data-close-guide>回到工作台</button>
+    </dialog>
+
+    <script type="module" src="/shell.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
