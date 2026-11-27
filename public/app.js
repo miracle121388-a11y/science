@@ -970,7 +970,7 @@ async function localExample(ex) {
   fresh(false);
   select(s);
 }
-$('#walkthrough').onclick = async () => {
+async function openWalkthrough(initialState) {
   const revision = ++selectionRevision;
   try {
     await loadReference();
@@ -986,10 +986,15 @@ $('#walkthrough').onclick = async () => {
   s.reference = 'pluto';
   s.walkthrough = true;
   s.title = plutoCase.title;
-  s.selectedState = 'S0';
+  s.selectedState = plutoCase.states.find((st) => st.id === initialState)?.id || 'S0';
   await persist(s);
   select(s);
   window.scrollTo(0, 0);
+}
+$('#walkthrough').onclick = (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  openWalkthrough();
 };
 $('#attachStart').onclick = () => $('#fileInput').click();
 $('#examples').onclick = () => {
@@ -1226,7 +1231,12 @@ try {
   const requested = location.hash.slice(1);
   if (requested === '3ab9dfa9-f356-4a7d-bf14-1118ff4a79ff' && !byId.has(requested))
     location.replace('/uranus.html');
-  else select(byId.get(requested) || null);
+  else if (!selectionRevision && !here()) {
+    const params = new URLSearchParams(location.search);
+    if (!byId.has(requested) && params.get('case') === 'pluto')
+      await openWalkthrough(params.get('state'));
+    else select(byId.get(requested) || null);
+  }
   for (const s of resumed) run(s, s.pending);
 } catch (e) {
   notify('本地数据库暂不可用：' + e.message);
