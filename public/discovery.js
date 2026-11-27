@@ -1,4 +1,5 @@
-import {graphFromResult} from './graphs.js';
+import {readStudyMap} from './study-map.js';
+import {graphFromResult} from './graph-core.js';
 
 // Historical source states remain immutable. A personal branch stores only new states.
 export function statesOf(session, referenceStates = []) {
@@ -22,10 +23,37 @@ export function newDraft(question, parent = null) {
   };
 }
 export function applySuggestions(draft, proposal) {
+  if (proposal.targetLabel && !draft.edited.question) draft.targetLabel = proposal.targetLabel;
+  if (proposal.routes?.length && !draft.edited.hypothesis && !draft.edited.criterion) {
+    draft.routes = proposal.routes;
+    draft.choice = 0;
+  }
   for (const key of ['known', 'hypothesis', 'criterion']) {
+    if (key === 'known' && draft.step !== 'known') continue;
     if (!draft.edited[key] && !draft[key] && typeof proposal[key] === 'string')
       draft[key] = proposal[key].trim();
   }
+}
+export function chooseRoute(draft, index) {
+  const route = draft.routes?.[index];
+  if (!route) return;
+  draft.choice = index;
+  draft.hypothesis = route.hypothesis;
+  draft.criterion = route.criterion;
+  delete draft.edited.hypothesis;
+  delete draft.edited.criterion;
+  draft.error = '';
+}
+export function comparisonDraft(build, returnState) {
+  const d = {
+    ...newDraft(build.question, build.parent),
+    ...structuredClone(build),
+    step: 'hypothesis',
+    returnState,
+    edited: {},
+  };
+  chooseRoute(d, d.choice === 0 ? 1 : 0);
+  return d;
 }
 const brief = (v, limit = 18) => {
   const s = String(v || '')
@@ -49,14 +77,25 @@ export function draftGraph(draft, hypothesis) {
     });
   };
   add('study:question', draft.question, 2, 'observation');
+  if (draft.targetLabel && !draft.edited.question) nodes.at(-1).label = draft.targetLabel;
   const facts = draft.known
     .split('\n')
     .map((v) => v.trim())
     .filter(Boolean);
   for (const [i, fact] of facts.entries()) add('study:known:' + i, fact, 0, 'knowledge', i % 2);
   if (hypothesis) {
-    add('study:hypothesis', draft.hypothesis, 1, 'hypothesis');
+    add('study:hypothesis', draft.hypothesis, 1, 'hypothesis', 0);
+    const route = draft.routes?.[draft.choice];
+    if (route && !draft.edited.hypothesis) nodes.at(-1).label = route.label;
     add('study:criterion', draft.criterion, 2, 'method');
+    nodes.at(-1).label = '本轮检验方法';
+    for (const [i, other] of (draft.routes || []).entries()) {
+      if (i === draft.choice) continue;
+      const id = 'study:alternative:' + i;
+      add(id, other.hypothesis + '\n检验方法：' + other.criterion, 1, 'hypothesis', 0);
+      Object.assign(nodes.at(-1), {label: other.label, accent: false});
+      edges.push({from: id, to: 'study:question', type: 'context', label: '另一种可能'});
+    }
     for (const n of nodes.filter((n) => n.kind === 'knowledge'))
       edges.push({
         from: n.id,
@@ -182,6 +221,14 @@ export function predicatesFor(graph, parent, entry) {
           atom(node.formula || node.detail || node.label) +
           ').';
     }
+    if (id.startsWith('investigation:')) {
+      code = [
+        code,
+        ...incoming.map(
+          (e) => 'proposed_relation(' + atom(e.from) + ', ' + atom(e.label) + ', ' + ref + ').',
+        ),
+      ].join('\n');
+    }
     return {
       id: inherited?.id || node.id,
       nodeId: node.id,
@@ -240,6 +287,14 @@ export function startVersions(session, referenceStates) {
     known: d.known,
     hypothesis: d.hypothesis,
     criterion: d.criterion,
+    targetLabel: d.edited.question ? '' : d.targetLabel,
+    routes: d.routes || [],
+    choice: d.choice ?? 0,
+    edited: {...d.edited},
+    draftId: d.draftId,
+    parent: d.parent,
+    knownKey: d.knownKey,
+    knownState: root,
   };
   const key = JSON.stringify([root, build]);
   if (d.fingerprint === key && d.hypothesisState) return;
@@ -248,7 +303,10 @@ export function startVersions(session, referenceStates) {
   const graph = attachGraph(base?.graph, draftGraph(d, true), namespace);
   const next = appendState(session, referenceStates, {
     parent: root,
-    title: '提出可检验的解释',
+    title:
+      d.routes?.[d.choice]?.label && !d.edited.hypothesis
+        ? '检验「' + d.routes[d.choice].label + '」'
+        : '提出可检验的解释',
     graph,
     assessment: d.hypothesis + '\n\n检验方式：' + d.criterion,
     build,
@@ -256,6 +314,33 @@ export function startVersions(session, referenceStates) {
   });
   d.hypothesisState = next.id;
   d.fingerprint = key;
+}
+function mergeStudyMap(base, map, namespace, draftId) {
+  const ids = new Map(
+    ['question', 'criterion', 'hypothesis'].map((key) => [key, draftId + ':study:' + key]),
+  );
+  if ([...ids.values()].some((id) => !base.nodes.some((n) => n.id === id))) return null;
+  const nodes = map.nodes.map((n, i) => {
+    const id = namespace + 'm' + i;
+    ids.set(n.id, id);
+    return {
+      ...n,
+      id,
+      scientificId: 'investigation:' + n.id,
+      col: n.lane === 1 || (n.lane === 0 && n.kind === 'method') ? 1 : 0,
+      order: i,
+      accent: n.lane === 1,
+      detail: '推演建议，待独立核验。' + n.detail,
+    };
+  });
+  const edges = map.edges.map((e) => ({
+    from: ids.get(e.from),
+    to: ids.get(e.to),
+    type: 'context',
+    label: e.label,
+    accent: e.from === 'hypothesis' || e.to === 'criterion',
+  }));
+  return {...base, nodes: [...base.nodes, ...nodes], edges: [...base.edges, ...edges]};
 }
 export function resultState(session, referenceStates, entry, parentId, replaceComputation = false) {
   const g = graphFromResult(entry),
@@ -299,7 +384,23 @@ export function resultState(session, referenceStates, entry, parentId, replaceCo
         type: 'context',
         label: '与验收条件对照',
       });
-  const graph = attachGraph(previousGraph, g, namespace, links);
+  const map = readStudyMap(entry.result.studyMap);
+  const modeled = g.nodes.some((n) => n.id !== 'unformalized');
+  let graph = attachGraph(previousGraph, g, namespace, links);
+  let diagnosis = g.status;
+  if (map && parent?.build?.draftId) {
+    const mapped = mergeStudyMap(
+      modeled ? graph : previousGraph,
+      map,
+      namespace,
+      parent.build.draftId,
+    );
+    if (mapped) {
+      graph = mapped;
+      if (!modeled) diagnosis = '待观测检验';
+      graph = {...graph, title: entry.result.title || graph.title, status: diagnosis};
+    }
+  }
   return appendState(
     session,
     referenceStates,
@@ -307,10 +408,11 @@ export function resultState(session, referenceStates, entry, parentId, replaceCo
       parent: parentId || null,
       title: entry.result.title || '研究结果',
       graph,
-      assessment: [entry.result.summary || entry.result.answer, g.status]
+      assessment: [entry.result.summary || entry.result.answer, diagnosis]
         .filter(Boolean)
         .join('\n\n'),
-      diagnosis: g.status,
+      diagnosis,
+      nextAction: map?.nextAction || '',
       build: parent?.build || {
         question: entry.prompt || session.title,
         known: '',
@@ -323,6 +425,99 @@ export function resultState(session, referenceStates, entry, parentId, replaceCo
     },
     entry,
   );
+}
+
+// Compare sibling investigations from the same confirmed observation. Keep both source snapshots.
+export function compareInvestigations(session, referenceStates, current) {
+  const build = current.build;
+  if (!current.entryId || build?.routes?.length !== 2 || !build.knownState) return;
+  const states = statesOf(session, referenceStates);
+  const other = states.findLast(
+    (st) =>
+      st.entryId &&
+      st.build?.draftId === build.draftId &&
+      st.build.knownState === build.knownState &&
+      st.build.choice !== build.choice,
+  );
+  if (!other) return;
+  const pair = [other, current].sort((a, b) => a.build.choice - b.build.choice);
+  const same = states.find(
+    (st) => st.compared?.length === 2 && pair.every((part) => st.compared.includes(part.id)),
+  );
+  if (same) {
+    session.selectedState = same.id;
+    return same;
+  }
+  const nodes = new Map(),
+    edges = new Map(),
+    clauses = new Map();
+  const prefix = build.draftId + ':study:';
+  for (const [i, st] of pair.entries()) {
+    const peer = pair[1 - i],
+      aliases = new Map();
+    for (const role of ['hypothesis', 'criterion'])
+      aliases.set(prefix + role, prefix + role + '-' + i);
+    const alternate = prefix + 'alternative:' + peer.build.choice;
+    if (!peer.build.edited?.hypothesis) aliases.set(alternate, prefix + 'hypothesis-' + (1 - i));
+    const id = (key) => aliases.get(key) || key;
+    for (const n of st.graph.nodes) {
+      if (n.id === alternate && aliases.has(alternate)) continue;
+      const key = id(n.id);
+      if (nodes.has(key)) continue;
+      const node = {...n, id: key};
+      if (n.id === prefix + 'criterion') node.label = st.build.routes[i].label + '检验';
+      if (n.id === prefix + 'hypothesis')
+        node.detail = st.build.hypothesis + '\n检验方法：' + st.build.criterion;
+      nodes.set(key, node);
+      const original = st.predicates.find((p) => p.nodeId === n.id);
+      if (original && key === n.id && !(n.scientificId || '').startsWith('investigation:'))
+        clauses.set(key, original);
+    }
+    for (const e of st.graph.edges) {
+      if (e.from === alternate && aliases.has(alternate)) continue;
+      const from = id(e.from),
+        to = id(e.to);
+      edges.set(JSON.stringify([from, to]), {...e, from, to});
+    }
+  }
+  if (nodes.size > 100 || edges.size > 350) return;
+  const label = (st) =>
+    st.build.edited?.hypothesis
+      ? brief(st.build.hypothesis, 18)
+      : st.build.routes[st.build.choice].label;
+  const first = label(pair[0]),
+    second = label(pair[1]);
+  const graph = {
+    title: build.targetLabel || current.graph.title,
+    nodes: [...nodes.values()],
+    edges: [...edges.values()],
+    status: pair.every((st) => st.diagnosis === '待观测检验')
+      ? '两种解释 · 待观测检验'
+      : '两种解释 · 对照推演',
+  };
+  const combined = appendState(session, referenceStates, {
+    parent: current.id,
+    compared: pair.map((st) => st.id),
+    title: '两种解释的对照图',
+    graph,
+    build,
+    assessment:
+      '同一现象有两条候选解释：「' +
+      first +
+      '」与「' +
+      second +
+      '」。分别点击假说节点，可以查看预测与检验方法。',
+    rationale: pair.map((st) => st.id + ' · ' + label(st) + '：' + st.assessment).join('\n\n'),
+    nextAction: pair
+      .map((st) => st.build.routes[st.build.choice].need)
+      .filter(Boolean)
+      .join('；'),
+    diagnosis: graph.status,
+  });
+  combined.predicates = combined.predicates.map((p) =>
+    clauses.has(p.nodeId) ? {...clauses.get(p.nodeId), changed: p.changed} : p,
+  );
+  return combined;
 }
 
 export function readArchive(data, validateGraph) {

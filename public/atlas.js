@@ -1,6 +1,6 @@
 import {editGraph} from './graph-edit.js';
 import {mountGraph} from './dag-view.js';
-import {graphFromResult} from './graphs.js';
+import {graphFromResult} from './graph-core.js';
 import {el, button, dialog} from './ui.js';
 let view,
   activeGraph,

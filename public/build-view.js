@@ -16,7 +16,7 @@ function field(key, label, hint, value, onInput, multiline = true) {
 export function renderBuild(
   host,
   draft,
-  {pending, error, onChange, onNext, onBack, onSubmit, onSuggest, onCancel},
+  {pending, error, onChange, onNext, onBack, onSubmit, onSuggest, onChoose, onCancel},
 ) {
   const focused = document.activeElement;
   const fieldName = host.contains(focused) ? focused.name : null;
@@ -46,7 +46,7 @@ export function renderBuild(
     );
   } else if (first) {
     card.append(
-      el('h2', '先把现象说清楚'),
+      el('h2', '确认要解释的现象'),
       field(
         'question',
         '你要解释或预测什么？',
@@ -56,8 +56,8 @@ export function renderBuild(
       ),
       field(
         'known',
-        '已经知道什么？（可选）',
-        '写下已观察到的事实、已有数据或约束，每行一条。',
+        '还有哪些已知条件？（可选）',
+        '如果手头只有上面的现象，可以留空，直接点下一步。',
         draft.known,
         onChange,
       ),
@@ -65,25 +65,40 @@ export function renderBuild(
     if (pending) card.append(el('p', '象理正在根据问题和资料整理草案…', 'build-note'));
     actions.append(button('下一步：提出假说', onNext, 'build-primary'));
   } else {
+    card.append(el('h2', '先检验哪一种解释？'), el('p', draft.question, 'build-note'));
+    const routes = draft.routes || [];
+    if (routes.length > 1) {
+      const options = el('div', null, 'build-routes');
+      options.setAttribute('role', 'group');
+      options.setAttribute('aria-label', '候选解释');
+      routes.forEach((route, i) => {
+        const b = button(route.label, () => onChoose(i), 'route-choice');
+        b.setAttribute('aria-pressed', String(i === draft.choice));
+        options.append(b);
+      });
+      card.append(options);
+    }
     card.append(
-      el('h2', '选一个可以检验的解释'),
-      el('p', draft.question, 'build-note'),
-      field('hypothesis', '你的假说', '这个现象可能由什么造成？', draft.hypothesis, onChange),
+      field('hypothesis', '可能的解释', '这个现象可能由什么造成？', draft.hypothesis, onChange),
       field(
         'criterion',
-        '怎样检验它？',
+        '怎样区分或检验？',
         '看到什么观测或计算结果，你会支持或修正这个解释？',
         draft.criterion,
         onChange,
       ),
     );
-    if (pending) card.append(el('p', '象理正在整理可供修改的建议…', 'build-note'));
-    actions.append(
-      button('返回已知条件', onBack, 'build-back'),
-      button('推演并生成案例', onSubmit, 'build-primary'),
-    );
+    if (pending)
+      card.append(el('p', '正在根据现象拟定解释和检验方法，可等待建议或自己填写。', 'build-note'));
+    const need = routes[draft.choice]?.need;
+    if (need && !draft.edited.hypothesis && !draft.edited.criterion)
+      card.append(el('p', '检验需要：' + need, 'build-note'));
+    const submit = button('生成推理图', onSubmit, 'build-primary');
+    submit.disabled = pending && (!draft.hypothesis.trim() || !draft.criterion.trim());
+    actions.append(button('返回已知条件', onBack, 'build-back'), submit);
   }
-  if (!running && !pending) actions.prepend(button('帮我整理', onSuggest, 'build-back'));
+  if (!running && !pending)
+    actions.prepend(button(first ? '整理已知条件' : '重新建议', onSuggest, 'build-back'));
   if (error) {
     const msg = el('p', error, 'error');
     msg.setAttribute('role', 'alert');

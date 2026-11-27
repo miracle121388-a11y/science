@@ -2,6 +2,7 @@ import {arxiv, paperPDF} from './literature.mjs';
 import {labRuntime} from './lab-runtime.mjs';
 import {jobRoute, cloudRoute} from './jobs.mjs';
 import {evaluate} from './public/engine.js';
+import {readStudyMap} from './public/study-map.js';
 import {infer} from './public/logic.js';
 
 const reply = (value, status = 200) =>
@@ -17,6 +18,9 @@ const runFormat =
   `返回 {title:"简短题名",summary:"一两句说明哪些证据支持或限制当前假说",answer:"中文说明，使用段落和简短公式",model:可执行模型或null,logic:逻辑程序或null,evidence:[{file:"用户给的精确文件名",quote:"文件中连续的原文",note:"支持什么"}],limits:["适用边界"]}。解释问题本身；对于给定论文以原文为依据。对于模拟或可计算的问题尽量给出有效模型；对于教学题给推导。只有提供了证据才引用。数值检查尽量引用真实状态或输出变量，避免以同一公式自证；浮点比较使用适当正容差。有获批计划时提供 criteriaMap:[{criterion:验收条件序号(从1开始),check:对应模型checks的序号(从1开始)}]；只有检验直接覆盖判据时才可关联，否则留给人工核验。复杂的数值计算、积分、矩阵、拟合问题可给 python 字段，纯 Python 脚本，只依赖 numpy/scipy/sympy/matplotlib，显示结果或图，不访问网络或系统。对于未提供 model/logic/algebra 的概念问题请给 graph:{title,nodes:[{id,label,lane:0或1或2,col:0或1或2,order:整数,kind:knowledge/hypothesis/observation/method/result,detail}],edges:[{from,to,label,type:context/inference/evidence}]}。按已有知识、假说、目标现象分栏。关系必须有依据、不循环。` +
   modelGuide;
 
+const guidedMapGuide = `
+本轮从用户的现象逐步搭建推理图。若须用未提供的实测数据来判定假说，返回 model:null、logic:null、graph:null，不用假设数据、同义反复或虚构观测代替检验。此时必须返回 studyMap:{nodes:[{id,label,lane,kind,detail,formula?}],edges:[{from,to,label}],nextAction}。
+已有节点的 id 为 question（目标现象）、hypothesis（本次假说）、criterion（检验方法）；可在边中直接引用，不重复生成。其他候选解释已在图上，避免再造“替代解释”等笼统节点。新节点使用简短 ASCII id、4–12 字中文名称；只增加本问题实际需要的定律、基线、可观测预言、鉴别步骤或独立证据。通常 4–9 个节点，每个都通过有意义的路径接入已有节点。已有 hypothesis→question 和 hypothesis→criterion 两条边；question、criterion 为终点，不要从终点出边形成环。lane 0 放学科定律、已知参数、基线模型及建模方法，术语要具体并能写明物理意义或符号关系。lane 1 放假说及可区分的预测，lane 2 放待取得的测量或检验结果。不要将候选机制或缺少的数据列作已有知识。kind 取 knowledge/method/hypothesis/observation/result。用有向无环边给出真实依赖，边标签简短，切勿从现象倒推假说已成立。必要资料用“待取得/待测”标明，放在证据栏。nextAction 指出第一份应取得的具体资料以及取得后怎样比较。summary 明说能推出什么、仍缺什么。数值充分的题优先实际执行已有内核，保留原有算式与检验机制。`;
 function cleanHistory(value) {
   if (!Array.isArray(value)) return [];
   return value
@@ -118,10 +122,10 @@ export async function api(request, env, ctx) {
     const outline = b.phase === 'outline';
     const plan = b.phase === 'plan',
       formal = outline
-        ? '为第一次使用的研究者起草三个可以直接编辑的简短字段。返回 JSON {known,hypothesis,criterion}，各为中文字符串。known 只摘出提问或已上传资料里明确给出的信息，每条一行；资料不足时可留空。hypothesis 是一个明确标为待检验的解释。criterion 是一个具体可观测、可计算的检验。每个字段最多120字。按用户最新编辑的问题和条件重新整理，不替用户虚构测量或精度。'
+        ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；拟合新增自由参数时优先留出独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
         : plan
           ? '仅制定计划，等待用户批准。返回 {title,steps:[字符串],criteria:[字符串],assumptions:[字符串]}。每项验收标准要具体，可判断。不得擅自放宽用户指定的精度或目标；浮点采样用与舍入误差匹配的容差。'
-          : runFormat;
+          : runFormat + (b.guided ? guidedMapGuide : '');
     const context = JSON.stringify({
       question: prompt,
       selectedNode: b.context || undefined,
@@ -178,12 +182,31 @@ export async function api(request, env, ctx) {
     }
     let out = await generate();
     if (outline) {
-      if (typeof out.hypothesis !== 'string' || typeof out.criterion !== 'string')
-        throw Error('未收到可编辑的草案，请重试。');
+      const routes = (Array.isArray(out.routes) ? out.routes : [out])
+        .filter(
+          (v) =>
+            v &&
+            typeof v.hypothesis === 'string' &&
+            v.hypothesis.trim() &&
+            typeof v.criterion === 'string' &&
+            v.criterion.trim(),
+        )
+        .slice(0, 2)
+        .map((v) => ({
+          label: String(v.label || '候选解释').slice(0, 24),
+          hypothesis: v.hypothesis.trim().slice(0, 900),
+          criterion: v.criterion.trim().slice(0, 900),
+          need: String(v.need || '').slice(0, 350),
+        }));
+      if (!routes.length) throw Error('未收到可编辑的草案，请重试。');
       return reply({
-        outline: Object.fromEntries(
-          ['known', 'hypothesis', 'criterion'].map((k) => [k, String(out[k] || '').slice(0, 1500)]),
-        ),
+        outline: {
+          known: String(out.known || '').slice(0, 1500),
+          targetLabel: String(out.targetLabel || '').slice(0, 35),
+          hypothesis: routes[0].hypothesis,
+          criterion: routes[0].criterion,
+          routes,
+        },
         provider: model,
       });
     }
@@ -210,6 +233,19 @@ export async function api(request, env, ctx) {
           errors.push(e.message);
         }
       }
+      if (b.guided && value?.studyMap && !readStudyMap(value.studyMap))
+        errors.push(
+          'studyMap 必须是与预置 hypothesis、question、criterion 相连的有向无环图；保留已有两条边，不许从目标反向指回假说。',
+        );
+      if (
+        b.guided &&
+        !value?.studyMap &&
+        !value?.graph &&
+        !value?.model &&
+        !value?.logic &&
+        !value?.algebra?.length
+      )
+        errors.push('请给出与本轮假说相连的 studyMap 和 nextAction。');
       return errors;
     }
     let errors = check(out);

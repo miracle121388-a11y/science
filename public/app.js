@@ -2,6 +2,9 @@ import {renderBuild} from './build-view.js';
 import {
   newDraft,
   applySuggestions,
+  chooseRoute,
+  comparisonDraft,
+  compareInvestigations,
   appendState,
   confirmKnown,
   startVersions,
@@ -11,7 +14,10 @@ import {
   readArchive,
 } from './discovery.js';
 import {mountCasebook} from './casebook.js';
-import {plutoCase} from './pluto-case.js';
+let plutoCase = {states: []};
+async function loadReference() {
+  if (!plutoCase.states.length) plutoCase = (await import('./pluto-case.js')).plutoCase;
+}
 import {
   atlas,
   switchTab,
@@ -63,7 +69,18 @@ function persist(s) {
   s.updated = Date.now();
   return saveSession(s).catch((e) => notify('本机保存失败：' + e.message));
 }
-function select(s) {
+let selectionRevision = 0;
+async function select(s) {
+  const revision = ++selectionRevision;
+  if (s?.reference === 'pluto' || s?.caseSource?.isReference) {
+    try {
+      await loadReference();
+    } catch {
+      notify('案例载入失败，请重试。');
+      return;
+    }
+    if (revision !== selectionRevision) return;
+  }
   if (s && !s.build && !allStates(s).length && (s.savedGraph || s.messages.some((m) => m.result))) {
     let parent = null;
     for (const m of s.messages.filter((m) => m.result)) {
@@ -87,6 +104,13 @@ function select(s) {
   document.querySelector('.scrim').hidden = true;
   render();
   $('#messages').scrollTop = $('#messages').scrollHeight;
+  if (
+    s?.build &&
+    ['known', 'hypothesis'].includes(s.build.step) &&
+    !s.build.hypothesis &&
+    !s.build.edited?.hypothesis
+  )
+    suggest(s);
 }
 function exportFile(entry, fmt) {
   exportEntry(entry, fmt).catch((e) => notify('导出失败：' + e.message));
@@ -457,7 +481,38 @@ function drawCasebook(s) {
     S13: '观测确认了冥王星的存在。后来的质量测量表明，它的引力不足以解释这组轨道残差。',
   };
   const line = (isExample ? notes[selected.id] : null) || selected.assessment || selected.diagnosis;
-  if (line) section.append(el('p', String(line).split('\n')[0].slice(0, 230)));
+  const overview = el('div');
+  if (line) overview.append(el('p', String(line).split('\n')[0].slice(0, 230)));
+  if (!ref && selected.nextAction)
+    overview.append(el('p', '下一步可做：' + selected.nextAction, 'next-observation'));
+  section.append(overview);
+  if (
+    !ref &&
+    selected.entryId &&
+    selected.build?.routes?.length > 1 &&
+    states.some((st) => st.id === selected.build.knownState)
+  ) {
+    const compared = states.findLast((st) => st.compared?.includes(selected.id));
+    section.append(
+      button(
+        compared ? '查看两种解释的对照图' : '比较另一种解释',
+        async () => {
+          if (busy.has(s.id)) return;
+          if (compared) {
+            s.selectedState = compared.id;
+            await persist(s);
+            render();
+            return;
+          }
+          s.build = comparisonDraft(selected.build, selected.id);
+          await persist(s);
+          render();
+          window.scrollTo(0, 0);
+        },
+        'build-back',
+      ),
+    );
+  }
   if (isExample && selected.id === 'S13')
     section.append(button('开始我的研究', () => $('#newSession').click(), 'build-back'));
   const book = el('div');
@@ -486,7 +541,7 @@ async function branchFrom(s, base) {
   const old = base.build || {};
   s.build = {
     ...newDraft(old.question || (s.reference === 'pluto' ? plutoCase.question : s.title), base.id),
-    known: old.known || base.assessment || '',
+    known: old.known ?? (s.reference === 'pluto' ? base.assessment : ''),
     criterion: old.criterion || '',
     step: 'known',
   };
@@ -525,26 +580,30 @@ async function suggest(s, force = false) {
         .slice(0, 2)
         .map((f) => f.data),
     });
-    if (
-      s.build !== d ||
-      d.step === 'running' ||
-      snapshot.question !== d.question ||
-      snapshot.known !== d.known
-    )
-      return;
+    if (s.build !== d || d.step === 'running' || snapshot.question !== d.question) return;
     const proposal = resp.outline;
     if (force) {
       for (const field of ['known', 'hypothesis', 'criterion'])
         if (d[field] === snapshot[field] && !revision[field]) d[field] = '';
     }
     applySuggestions(d, proposal);
-    if (force && Object.keys(revision).length > 0) d.suggestion = proposal;
+    if (force && Object.keys(revision).length > 0)
+      d.suggestion = Object.fromEntries(
+        ['known', 'hypothesis', 'criterion'].map((k) => [k, proposal[k]]),
+      );
     await persist(s);
   } catch (e) {
     if (s.build === d && d.step !== 'running') d.error = e.message + ' 你也可以自己填写后继续。';
   } finally {
     if (outlines.get(s.id) === serial) outlines.delete(s.id);
     if (here() === s) render();
+    if (
+      s.build === d &&
+      d.step === 'hypothesis' &&
+      snapshot.question !== d.question &&
+      !d.hypothesis
+    )
+      suggest(s);
   }
 }
 function drawDraft(s) {
@@ -553,10 +612,21 @@ function drawDraft(s) {
     pending: outlines.has(s.id),
     error: d.error,
     onChange: (k, v) => {
+      if (k === 'question' && d.question !== v) {
+        delete d.targetLabel;
+        delete d.routes;
+        for (const field of ['known', 'hypothesis', 'criterion'])
+          if (!d.edited[field]) d[field] = '';
+      }
       d[k] = v;
       d.edited[k] = true;
       d.error = '';
       persist(s);
+    },
+    onChoose: (i) => {
+      chooseRoute(d, i);
+      persist(s);
+      render();
     },
     onSuggest: () => suggest(s, true),
     onNext: async () => {
@@ -566,6 +636,7 @@ function drawDraft(s) {
       d.error = '';
       await persist(s);
       render();
+      if (!d.hypothesis && !outlines.has(s.id)) suggest(s);
     },
     onBack: async () => {
       d.step = 'known';
@@ -574,14 +645,15 @@ function drawDraft(s) {
       render();
     },
     onSubmit: () => completeDraft(s),
-    onCancel: d.parent
-      ? async () => {
-          s.selectedState = d.parent;
-          delete s.build;
-          await persist(s);
-          select(s);
-        }
-      : null,
+    onCancel:
+      d.returnState || d.parent
+        ? async () => {
+            s.selectedState = d.returnState || d.parent;
+            delete s.build;
+            await persist(s);
+            select(s);
+          }
+        : null,
   });
   if (d.suggestion && d.step !== 'running') {
     const box = el('details', null, 'details');
@@ -617,7 +689,7 @@ function completeDraft(s) {
   const d = s.build;
   if (!d || busy.has(s.id)) return;
   if (!d.hypothesis.trim() || !d.criterion.trim()) {
-    d.error = '请填写一个待检验的解释和检验方法，或点击「帮我整理」。';
+    d.error = '请填写一个待检验的解释和检验方法，或点击「重新建议」。';
     render();
     return;
   }
@@ -642,6 +714,7 @@ function completeDraft(s) {
     s.messages.push({role: 'user', content: prompt, buildState: parent});
   const context = {
     branchFrom: d.parent,
+    alternativeExplanations: d.routes?.filter((_, i) => i !== d.choice).map((r) => r.hypothesis),
     priorAssessment: allStates(s).find((st) => st.id === d.parent)?.assessment,
     source: s.reference === 'pluto' ? plutoCase.sourceUrl : undefined,
   };
@@ -757,7 +830,8 @@ async function run(s, opts, retry) {
     s.messages.push(entry);
     if (response.result) {
       if (opts.guided || opts.parentId) {
-        resultState(s, plutoCase.states, entry, opts.parentId);
+        const completed = resultState(s, plutoCase.states, entry, opts.parentId);
+        if (opts.guided) compareInvestigations(s, plutoCase.states, completed);
         if (opts.guided) delete s.build;
       }
       if (active === s.id) switchTab('graph');
@@ -767,7 +841,12 @@ async function run(s, opts, retry) {
       delete s.savedGraph;
     }
     if (!s.reference && (response.plan || s.messages.filter((x) => x.result).length === 1))
-      s.title = String(response.plan?.title || response.result?.title || s.title).slice(0, 100);
+      s.title = String(
+        (opts.guided && stateOf(s)?.build?.targetLabel) ||
+          response.plan?.title ||
+          response.result?.title ||
+          s.title,
+      ).slice(0, 100);
   } catch (e) {
     if (opts.guided && s.build) {
       s.build.step = 'hypothesis';
@@ -866,6 +945,14 @@ async function localExample(ex) {
   select(s);
 }
 $('#walkthrough').onclick = async () => {
+  const revision = ++selectionRevision;
+  try {
+    await loadReference();
+  } catch {
+    notify('案例载入失败，请重试。');
+    return;
+  }
+  if (revision !== selectionRevision) return;
   const existing = [...byId.values()].find(
     (s) => s.reference === 'pluto' && s.walkthrough && !s.build,
   );

@@ -88,3 +88,60 @@ test('branch inherits reference facts and original graph without altering the fo
   assert.equal(JSON.stringify(original[6]), before);
   validateDiagram(session.states[1].graph);
 });
+
+test('early next freezes known conditions and comparing two routes preserves the common root', async () => {
+  const {chooseRoute, comparisonDraft, compareInvestigations} = await import(
+    '../public/discovery.js'
+  );
+  const routes = ['仪器偏置', '轨道模型'].map((label) => ({
+    label,
+    hypothesis: label + '可能造成残差',
+    criterion: '独立观测应能区分' + label,
+    need: '同历元测量',
+  }));
+  const s = {build: newDraft('位置有周期残差')},
+    d = s.build;
+  confirmKnown(s, []);
+  d.step = 'hypothesis';
+  applySuggestions(d, {
+    known: '迟到的整理',
+    routes,
+    hypothesis: routes[0].hypothesis,
+    criterion: routes[0].criterion,
+  });
+  assert.equal(d.known, '');
+  const studyMap = {
+    nodes: [{id: 'baseline', label: '基线星历', lane: 0, kind: 'method', detail: '基线计算'}],
+    edges: [{from: 'baseline', to: 'criterion', label: '供比较'}],
+    nextAction: '取得带历元的观测序列',
+  };
+  const result = {title: '对照', summary: '尚待观测', studyMap};
+  startVersions(s, []);
+  const first = resultState(s, [], {entryId: 'r1', result}, d.hypothesisState);
+  assert.equal(first.diagnosis, '待观测检验');
+  assert.equal(first.nextAction, studyMap.nextAction);
+  assert.equal(compareInvestigations(s, [], first), undefined);
+  s.build = comparisonDraft(first.build, first.id);
+  assert.equal(s.build.choice, 1);
+  chooseRoute(s.build, 1);
+  startVersions(s, []);
+  const second = resultState(s, [], {entryId: 'r2', result}, s.build.hypothesisState);
+  const merged = compareInvestigations(s, [], second);
+  assert.deepEqual(
+    s.states.map((st) => st.parent),
+    [null, 'S0', 'S1', 'S0', 'S3', 'S4'],
+  );
+  assert.deepEqual(merged.compared, ['S2', 'S4']);
+  assert.equal(merged.graph.nodes.filter((n) => n.scientificId === 'study:question').length, 1);
+  assert.equal(merged.graph.nodes.filter((n) => n.scientificId === 'study:hypothesis').length, 2);
+  assert.equal(compareInvestigations(s, [], second), merged);
+  s.states.forEach((st) => validateDiagram(st.graph));
+});
+test('model-generated study maps reject disconnected evidence and cycles through the starting hypothesis', async () => {
+  const {readStudyMap} = await import('../public/study-map.js');
+  const nodes = [{id: 'e', label: '证据缺口', lane: 2}];
+  assert.equal(readStudyMap({nodes, edges: [{from: 'criterion', to: 'hypothesis'}]}), null);
+  assert.equal(readStudyMap({nodes, edges: [{from: 'hypothesis', to: 'criterion'}]}), null);
+  assert.equal(readStudyMap({nodes, edges: [{from: 'x', to: 'question'}]}), null);
+  assert.ok(readStudyMap({nodes, edges: [{from: 'e', to: 'criterion'}]}));
+});
