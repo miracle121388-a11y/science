@@ -1,0 +1,16 @@
+dialog.xl-lab{box-sizing:border-box;background:#fafbf8;color:#1e3329;border:1px solid #bbcbbf;border-radius:16px;width:min(960px,95vw);max-height:91dvh;padding:0;box-shadow:0 16px 72px #14281f30;text-align:left;overflow:auto}
+dialog.xl-lab::backdrop{background:#17261f5e}
+.xl-lab header,.xl-lab footer{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:15px 22px}
+.xl-lab header{border-bottom:1px solid #dce4dc}
+.xl-lab h2{margin:0;font-size:1.15rem;color:#193723}.xl-lab h3{margin:16px 0 4px;font-size:1rem}
+.xl-lab section{padding:0 22px 18px}.xl-lab p{margin:.55rem 0;font-size:.9rem;color:#4c6254}
+.xl-lab label{display:block;font-weight:600;font-size:.92rem;margin:14px 0 7px}
+.xl-lab textarea{display:block;box-sizing:border-box;width:100%;min-height:200px;resize:vertical;background:#fff;border:1px solid #aebcb0;border-radius:9px;font:14px/1.5 ui-monospace,SFMono-Regular,monospace;color:#1a3123;padding:12px;tab-size:4}
+.xl-lab .xl-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+.xl-lab button,.xl-lab a{font:inherit;font-size:.9rem;padding:6px 12px;border-radius:7px;border:1px solid #a7b5ac;background:white;color:#25412d;cursor:pointer;text-decoration:none}
+.xl-lab button.primary{background:#1e5135;color:white;border-color:#1e5135}
+.xl-lab button:disabled{opacity:.45;cursor:default}
+.xl-lab output{display:block;color:#305a3f;font-weight:600;margin:8px 0}
+.xl-lab pre{box-sizing:border-box;margin:8px 0;padding:12px;max-height:250px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#edf2eb;color:#173127;border-radius:7px;font:13px/1.55 ui-monospace,monospace}
+.xl-lab pre:empty{display:none}.xl-lab figure{margin:12px 0;border:1px solid #dbe3dc;background:white;border-radius:9px;padding:10px}.xl-lab figcaption{margin:5px 0}.xl-lab img{max-width:100%;height:auto;display:block}
+.xl-lab details{margin:8px 0;font-size:.85rem;color:#516055}.xl-lab summary{cursor:pointer}
