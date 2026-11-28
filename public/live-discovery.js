@@ -1,5 +1,7 @@
 import {button, el, nf} from './ui.js';
+import {renderNeptuneBrief, renderNeptuneTrace} from './neptune-demo.js';
 import {evaluate} from './engine.js';
+import {hasVerifiedDiscovery, resolveResearchAction} from './research-actions.js';
 import {appendState} from './discovery.js';
 import {
   NEPTUNE_LAB_SEED,
@@ -420,6 +422,7 @@ export function renderEvidenceChoices(
     disabled = false,
     usePrompt,
     onStageObservation = null,
+    testedBodyFor,
     stagedIds = new Set(),
     groundedIds = new Set(),
     labState = null,
@@ -462,8 +465,8 @@ export function renderEvidenceChoices(
   }
 
   for (const [key, label] of [
-    ['archives', '观测档案'],
-    ['telescope', '望远镜实测'],
+    ['archives', '案例档案'],
+    ['telescope', '模拟望远镜'],
     ['prompts', '推演提示'],
   ]) {
     const tabBtn = button(label, () => activateTab(key), 'lab-tab');
@@ -586,7 +589,7 @@ export function renderEvidenceChoices(
       readoutHost.append(
         el(
           'p',
-          '输入轨道反演得到的预测黄经与容差，模拟 1846 年 9 月 23 日柏林天文台望远镜实测。',
+          '输入预测黄经与容差，按预测天区执行一次模拟巡天。',
           'lab-scope-hint',
         ),
       );
@@ -625,6 +628,9 @@ export function renderEvidenceChoices(
         toleranceDeg: state.tolerance,
         useStarChart: state.useStarChart,
       });
+      if (state.lastResult.ok && testedBodyFor) {
+        state.lastResult.observationItem.testedBody = testedBodyFor(state.lastResult);
+      }
       renderScopeReadout();
     },
     'lab-scope-run',
@@ -1053,7 +1059,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   // Determine sourceStatus, status label, and Q score
   const checked = prologVerification?.ok === true;
   const checkFailed = prologVerification?.ok === false;
-  const hasBerlinClosure = checked && prologVerification.verified?.length > 0;
+  const verified = hasVerifiedDiscovery(prologVerification, {...options, evidence});
   const hasPrediction = checked && prolog.predictions?.length > 0;
   const hasSupport =
     prolog.explanations?.length > 0 ||
@@ -1070,11 +1076,11 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
     sourceStatus = 'pruned';
     status = '已证伪剪枝';
     q = options.prunedQ ?? 0.12;
-  } else if (hasBerlinClosure) {
+  } else if (verified) {
     sourceStatus = 'discovered';
-    status = '实证闭环';
+    status = options.neptuneLab ? '预测获模拟观测支持' : '实证闭环';
     q = 0.99;
-    target.label = '已闭合：天王星 133″ 轨道偏差';
+    if (options.neptuneLab) target.label = '天王星 133″ 偏差 · 外行星预测获模拟支持';
     target.kind = 'result';
   } else if (hasPrediction) {
     sourceStatus = 'partial';
@@ -1121,6 +1127,11 @@ export async function evolveDiscoveryTurn({
   verifyFn,
 }) {
   const baseParent = parentState || seedDiscoveryState();
+  const run = turn.numericalModel ? evaluate(turn.numericalModel) : null;
+  const verificationContext = {
+    neptuneLab: session.reference === 'neptune-lab',
+    numericalFailure: Boolean(turn.numericalError || (run && (!run.ok || run.checks.some(check => !check.passed)))),
+  };
   const baseGrounded = discoverySnapshot(
     {...turn, hypotheses: [], rulePatches: [], numericalModel: null},
     evidence,
@@ -1144,7 +1155,9 @@ export async function evolveDiscoveryTurn({
       hyp.status = 'falsified';
       falsified.push({hyp, verif});
     } else {
-      if (hyp.status === 'falsified' || (hyp.status === 'verified' && !verif.verified?.length)) {
+      // Lab verification also depends on the final rule patch and the recorded telescope target.
+      if (hyp.status === 'falsified' || (hyp.status === 'verified' &&
+          (verificationContext.neptuneLab || !hasVerifiedDiscovery(verif, verificationContext)))) {
         hyp.status = 'proposed';
       }
       surviving.push(hyp);
@@ -1178,6 +1191,16 @@ export async function evolveDiscoveryTurn({
     prunedStates.push(prunedState);
   }
 
+  function checkedTrunk(verification, rulePatches) {
+    if (verificationContext.neptuneLab && hasVerifiedDiscovery(verification, {...verificationContext, evidence})) {
+      const body = verification.predictions[0].body;
+      const candidate = surviving.find(hyp => hyp.id === body);
+      if (candidate?.evidence?.some(id => evidence.some(item => item.id === id && item.testedBody === body && item.simulation?.outcome === 'hit')))
+        candidate.status = 'verified';
+    }
+    return discoverySnapshot({...turn, hypotheses: surviving, rulePatches}, evidence, baseParent, verification, verificationContext);
+  }
+
   const trunkDraft = discoverySnapshot(
     {
       ...turn,
@@ -1195,7 +1218,7 @@ export async function evolveDiscoveryTurn({
   let trunkVerif = await verifyDiscoveryClauses(trunkDraft.predicates, verifyFn);
 
   // If LLM rulePatches inadvertently triggered a conflict on trunk, spawn a pruned patch branch and keep trunk consistent
-  if (trunkVerif.conflicts?.length > 0 && (turn.rulePatches || []).length > 0) {
+  if (trunkVerif.ok && trunkVerif.conflicts?.length > 0 && (turn.rulePatches || []).length > 0) {
     const badPatchState = appendDiscoveryState(session, referenceStates, {
       ...trunkDraft,
       parent: baseParent.id || null,
@@ -1214,8 +1237,7 @@ export async function evolveDiscoveryTurn({
     );
     trunkVerif = await verifyDiscoveryClauses(cleanTrunkDraft.predicates, verifyFn);
     const cleanTrunk = appendDiscoveryState(session, referenceStates, {
-      ...cleanTrunkDraft,
-      prolog: trunkVerif,
+      ...checkedTrunk(trunkVerif, []),
       parent: baseParent.id || null,
       entryId,
     });
@@ -1229,12 +1251,7 @@ export async function evolveDiscoveryTurn({
     };
   }
 
-  const finalTrunkSnap = discoverySnapshot(
-    {...turn, hypotheses: surviving},
-    evidence,
-    baseParent,
-    trunkVerif,
-  );
+  const finalTrunkSnap = checkedTrunk(trunkVerif, turn.rulePatches);
   const trunkState = appendDiscoveryState(session, referenceStates, {
     ...finalTrunkSnap,
     parent: baseParent.id || null,
@@ -1282,12 +1299,15 @@ export function forkCaseToDiscovery(sourceCase, allSourceStates, targetStateId) 
 }
 
 export function renderDiscoveryBrief({
+  neptuneLab = false,
   hasTurns,
   busy,
   configured,
   restart,
   forkedFrom,
+  onStart,
 }) {
+  if (neptuneLab) return renderNeptuneBrief({hasTurns, busy, configured, restart});
   const card = el('section', null, 'case-exercise ns-brief-card');
   const head = el('div', null, 'ns-brief-top');
   const titleText = forkedFrom
@@ -1301,8 +1321,13 @@ export function renderDiscoveryBrief({
   }
   const desc = forkedFrom
     ? phenomenon
-    : '1845 年前后，天王星实测位置较已知七大行星引力计算偏离约 133 角秒。从下方调取历史观测或直接提问，检验不同解释并定位偏差来源。';
+    : '1845 年前后，天王星实测位置较七大行星理论预测偏离约 133 角秒。让 Agent 提出解释、请求证据，并通过符号与数值检验逐步探索原因。';
   card.append(head, el('p', desc, 'ns-brief-desc'));
+  if (!hasTurns && configured && onStart) {
+    const start = button('开始研究', onStart, 'primary-btn');
+    start.disabled = busy;
+    card.append(start);
+  }
   if (!configured) {
     card.append(el('p', '尚未连接推理服务，请先配置服务端密钥。', 'exercise-note'));
   }
@@ -1542,38 +1567,8 @@ function renderNumericalKernel(entry, model, onParameterChange) {
   return host;
 }
 
-export function renderDiscoveryTurn(
-  entry,
-  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange},
-) {
+function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange}) {
   const turn = entry.discovery;
-  const block = el('section', null, 'discovery-turn ns-turn-card');
-
-  // Turn Header
-  const head = el('header', null, 'ns-turn-head');
-  const titleRow = el('div', null, 'ns-turn-title-row');
-  if (entry.stateId) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
-  titleRow.append(el('h2', turn.title));
-  head.append(titleRow, el('p', turn.summary, 'ns-turn-summary'));
-
-  if (Array.isArray(entry.prunedStates) && entry.prunedStates.length) {
-    const prunedBar = el('div', null, 'ns-pruned-callout');
-    prunedBar.append(
-      el('span', `✂ 本轮证伪剪枝 ${entry.prunedStates.length} 条冲突分支：`, 'ns-pruned-label'),
-    );
-    for (const ps of entry.prunedStates) {
-      const b = button(
-        `${ps.id} · ${ps.shortTitle || ps.title}`,
-        () => selectPrunedState?.(ps.id),
-        'ns-pruned-pill',
-      );
-      b.title = ps.diagnosis || '点击在状态搜索树与符号库中查看冲突证明';
-      prunedBar.append(b);
-    }
-    head.append(prunedBar);
-  }
-  block.append(head);
-
   // Stage 1: Data Grounding
   const stage1 = el('section', null, 'ns-stage');
   const s1Head = el('div', null, 'ns-stage-head');
@@ -1612,7 +1607,7 @@ export function renderDiscoveryTurn(
       stage1.append(codeBox);
     }
   }
-  block.append(stage1);
+  audit.append(stage1);
 
   // Stage 2: Abduction & Symbolic Patch
   const stage2 = el('section', null, 'ns-stage');
@@ -1621,7 +1616,7 @@ export function renderDiscoveryTurn(
   stage2.append(s2Head);
 
   for (const hypothesis of turn.hypotheses || []) {
-    const verdict = VERDICT_META[hypothesis.status] || VERDICT_META.proposed;
+    const verdict = verdictFor(hypothesis.status);
     const card = el('article', null, `discovery-hypothesis ${verdict.cls}`);
     const heading = el('header');
     heading.append(
@@ -1683,8 +1678,7 @@ export function renderDiscoveryTurn(
     }
     stage2.append(patchBox);
   }
-  block.append(stage2);
-
+  audit.append(stage2);
   // Stage 3: Dual-Engine Verification (Scryer Prolog WASM + Numerical Kernel)
   const stage3 = el('section', null, 'ns-stage');
   const s3Head = el('div', null, 'ns-stage-head');
@@ -1695,7 +1689,7 @@ export function renderDiscoveryTurn(
   const symBox = el('div', null, 'ns-symbolic-box');
   const symTop = el('div', null, 'ns-symbolic-top');
 
-  let badgeText = '✓ 公理一致性校验通过';
+  let badgeText = '未导出已定义的冲突（不代表科学正确）';
   let badgeCls = 'is-pass';
   if (verif.ok === false && verif.error) {
     badgeText = '✕ 符号校验失败 · ' + verif.error;
@@ -1704,13 +1698,13 @@ export function renderDiscoveryTurn(
     badgeText = `✕ 检测到 ${verif.conflicts.length} 项逻辑冲突 (integrity_conflict)`;
     badgeCls = 'is-fail';
   } else if (verif.verified?.length) {
-    badgeText = '✓ 实证发现闭环已证明 (empirically_verified)';
+    badgeText = '已导出实证验证谓词（依赖所提交证据与规则）';
     badgeCls = 'is-verified';
   } else if (verif.predictions?.length) {
     badgeText = '✓ 定量可检验预言已导出 (testable_prediction)';
     badgeCls = 'is-pass';
   } else if (verif.explanations?.length) {
-    badgeText = '✓ 异常解释路径无矛盾通过 (explains_anomaly)';
+    badgeText = '已导出候选解释 (explains_anomaly)';
     badgeCls = 'is-pass';
   }
 
@@ -1766,34 +1760,133 @@ export function renderDiscoveryTurn(
   symBox.append(symActions);
   stage3.append(symBox);
 
-  if (turn.numericalModel) {
+  if (turn.numericalError) {
+    stage3.append(el('p', '数值模型无法执行：' + turn.numericalError, 'error'));
+  } else if (turn.numericalModel) {
     stage3.append(renderNumericalKernel(entry, turn.numericalModel, onNumericalChange));
   }
-  block.append(stage3);
+  audit.append(stage3);
+}
 
-  // Stage 4: Next Step Suggestions
-  if (canContinue && Array.isArray(turn.next) && turn.next.length) {
-    const stage4 = el('section', null, 'ns-stage discovery-next');
-    const s4Head = el('div', null, 'ns-stage-head');
-    s4Head.append(el('span', '04', 'ns-step-num'), el('h3', '下一步探索建议'));
-    stage4.append(s4Head);
+export function renderDiscoveryTurn(
+  entry,
+  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange, neptuneLab = false, groundedIds = [], executeAction, action: selectedAction},
+) {
+  const turn = entry.discovery;
+  const block = el('section', null, neptuneLab ? 'discovery-turn demo-reply' : 'discovery-turn ns-turn-card');
+  const run = turn.numericalError
+    ? {ok: false, errors: [turn.numericalError]}
+    : turn.numericalModel ? evaluate(turn.numericalModel, entry.numericalOverrides || {}) : null;
+  const numericalFailure = Boolean(run && (!run.ok || run.checks.some(c => !c.passed)));
+  const action = selectedAction === undefined ? resolveResearchAction(turn, {
+    archives: neptuneLab ? NEPTUNE_OBSERVATION_ARCHIVES : [],
+    groundedIds,
+    evidence: entry.context?.evidence || [],
+    verification: entry.prologVerification,
+    numericalFailure,
+  }) : selectedAction;
 
-    const grid = el('div', null, 'ns-next-grid');
-    for (const suggestion of turn.next) {
-      const row = el('div', null, 'discovery-next-row ns-next-card');
-      const topRow = el('div', null, 'ns-next-top');
-      topRow.append(
-        el('span', suggestion.kind === 'observation' ? '📊 补充观测' : '🧠 检验假说', 'ns-next-kind'),
-        button(suggestion.label, () => useSuggestion?.(suggestion), 'ns-next-fill'),
-      );
-      if (submitSuggestion) {
-        topRow.append(button('直接推演 →', () => submitSuggestion(suggestion), 'ns-next-send'));
-      }
-      row.append(topRow, el('p', suggestion.reason));
-      grid.append(row);
+  const verified = hasVerifiedDiscovery(entry.prologVerification, {
+    neptuneLab, numericalFailure, evidence: entry.context?.evidence || [],
+  });
+  function verdictFor(status) {
+    if (neptuneLab && status === 'verified') {
+      return verified ? {...VERDICT_META.verified, label: '模拟观测支持'} : VERDICT_META.proposed;
     }
-    stage4.append(grid);
-    block.append(stage4);
+    return VERDICT_META[status] || VERDICT_META.proposed;
+  }
+
+  // Turn Header
+  const head = el('header', null, 'ns-turn-head');
+  const titleRow = el('div', null, 'ns-turn-title-row');
+  if (entry.stateId && !neptuneLab) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
+  if (neptuneLab) head.append(renderNeptuneTrace(entry, run, verified));
+  titleRow.append(el('h2', turn.title));
+  head.append(titleRow);
+  head.append(el('p', turn.summary, 'ns-turn-summary'));
+  const ver = entry.prologVerification;
+  const counts = [
+    `${turn.groundedFacts?.length || 0} 条接地事实`,
+    `${entry.prunedStates?.length || 0} 个冲突分支`,
+    ver?.ok === true ? '符号查询已执行' : '符号校验待完成',
+  ];
+  if (!neptuneLab) head.append(el('p', counts.join(' · '), 'ns-muted-note'));
+
+  if (!neptuneLab && Array.isArray(entry.prunedStates) && entry.prunedStates.length) {
+    const prunedBar = el('div', null, 'ns-pruned-callout');
+    prunedBar.append(
+      el('span', `✂ 本轮证伪剪枝 ${entry.prunedStates.length} 条冲突分支：`, 'ns-pruned-label'),
+    );
+    for (const ps of entry.prunedStates) {
+      const b = button(
+        `${ps.id} · ${ps.shortTitle || ps.title}`,
+        () => selectPrunedState?.(ps.id),
+        'ns-pruned-pill',
+      );
+      b.title = ps.diagnosis || '点击在状态搜索树与符号库中查看冲突证明';
+      prunedBar.append(b);
+    }
+    head.append(prunedBar);
+  }
+  block.append(head);
+
+  // Full technical audit stays accessible without dominating the narrative.
+  const audit = el('details', null, 'ns-audit-details');
+  audit.append(el('summary', '查看证据与规则'));
+  if (!neptuneLab && turn.hypotheses?.length) {
+    const overview = el('section', null, 'ns-hypothesis-overview');
+    overview.append(el('h3', '本轮假说检验'));
+    for (const hyp of turn.hypotheses) {
+      const verdict = verdictFor(hyp.status);
+      const item = el('article', null, `discovery-hypothesis ${verdict.cls}`);
+      const header = el('header');
+      header.append(el('h4', hyp.label), el('span', verdict.label, `discovery-verdict ${verdict.cls}`));
+      item.append(header);
+      item.append(el('p', hyp.test || hyp.mechanism));
+      overview.append(item);
+    }
+    block.append(overview);
+  }
+
+  function populateAudit() {
+    populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange});
+  }
+  if (neptuneLab) {
+    audit.ontoggle = () => {
+      if (audit.open && audit.childElementCount === 1) populateAudit();
+    };
+  } else populateAudit();
+  block.append(audit);
+
+  // Show only the selected research action; never a permanent tool menu.
+  if (canContinue && action) {
+    const next = el('section', null, 'ns-stage ns-agent-action');
+    if (action.action === 'request_experiment') {
+      const {longitudeDeg, toleranceDeg} = action.parameters;
+      next.append(el('p', `要用模拟望远镜检查黄经 ${longitudeDeg}° ± ${toleranceDeg}° 吗？确认后，我会用星图比对这片天区。`));
+    } else if (action.action === 'conclude') {
+      if (!neptuneLab) next.append(el('h3', '研究结论'), el('strong', action.label), el('p', action.reason));
+    } else {
+      next.append(
+        el('h3', neptuneLab && action.action === 'ask_user' ? '需要你的判断' : '下一步探索建议'),
+        el('strong', action.label),
+      );
+      if (action.reason) next.append(el('p', action.reason));
+      if (action.action === 'request_evidence') next.append(el('p', action.title, 'ns-muted-note'));
+    }
+
+    if (action.action === 'ask_user' && neptuneLab) {
+      if (action.prompt && action.prompt !== action.reason && action.prompt !== action.label)
+        next.append(el('p', action.prompt));
+      // The composer stays available directly below this question.
+    } else if (action.action === 'ask_user' && submitSuggestion) {
+      next.append(button('按此方向继续分析', () => submitSuggestion(action), 'tool-btn'));
+    } else if (action.action !== 'conclude' && executeAction && submitSuggestion) {
+      const labels = {request_evidence: '载入资料并检验', request_experiment: '执行模拟观测', continue: '继续研究'};
+      const label = neptuneLab && ['continue', 'request_evidence'].includes(action.action) ? '继续自动推演' : labels[action.action];
+      next.append(button(label, () => executeAction(action), 'primary-btn'));
+    }
+    if (next.childElementCount) block.append(next);
   }
 
   return block;

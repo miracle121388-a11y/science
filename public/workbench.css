@@ -1822,3 +1822,106 @@ body.is-resizing-studio * {
     --dag-height: clamp(290px, 50svh, 470px);
   }
 }
+
+/* Guided discovery: primary actions live in the research record, not the composer. */
+#composer.live-discovery #taskMenu[hidden],
+#composer.live-discovery .composer-options[hidden] { display: none !important; }
+.ns-manual-tools > summary,
+.ns-audit-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #52645c;
+  padding: 8px 0;
+}
+.ns-audit-details { margin-block: 12px; border-top: 1px solid #e2e8e4; }
+.ns-hypothesis-overview { display: grid; gap: 8px; margin-block: 14px; }
+.ns-hypothesis-overview h3 { margin: 0; font-size: 14px; }
+.ns-hypothesis-overview .discovery-hypothesis { padding: 10px 12px; }
+.ns-hypothesis-overview p { margin-block: 5px 0; font-size: 13px; }
+.ns-agent-action {
+  margin-block: 12px;
+  padding: 14px;
+  border: 1px solid #d5dfd9;
+  border-radius: 10px;
+  background: #f7faf8;
+}
+.ns-agent-action h3 { font-size: 13px; margin: 0 0 8px; color: #52645c; }
+.ns-agent-action p { font-size: 13px; margin: 6px 0 10px; }
+.ns-agent-action .primary-btn { margin-top: 6px; }
+
+/* Conversation inside the existing Neptune workbench. */
+.neptune-demo .demo-conversation-intro {
+  margin-bottom: 16px;
+  color: #33483e;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.demo-conversation-intro h2 {
+  margin: 1px 0 8px;
+  color: #1e3228;
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 600;
+}
+.demo-conversation-intro p { margin: 0 0 8px; }
+.demo-conversation-intro:has(> .ns-brief-link) { text-align: right; margin-bottom: 4px; }
+.demo-references summary, .demo-reply .ns-audit-details > summary {
+  width: fit-content;
+  padding-block: 5px;
+  color: #52675d;
+  font-size: 12px;
+  cursor: pointer;
+}
+.demo-references a { display: block; padding-block: 3px; color: #23594b; text-underline-offset: 3px; }
+.neptune-demo .agent-pane .turn { margin-block: 16px; }
+.neptune-demo .turn.user > .byline { text-align: right; }
+.neptune-demo .turn.user > .question {
+  width: fit-content;
+  max-width: 92%;
+  margin: 0 0 0 auto;
+  padding: 8px 12px;
+  border-radius: 10px 10px 3px 10px;
+  background: #f0f4f1;
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+.neptune-demo .turn.agent-step { padding-left: 10px; border-left: 2px solid #e0e8e2; }
+.neptune-demo .turn.agent-step p { margin: 0; font-size: 13px; }
+.neptune-demo .turn.agent-step .discovery-source { margin-block: 4px; }
+.demo-reply { min-width: 0; }
+.demo-reply .ns-turn-head { padding: 0; border: 0; background: transparent; }
+.demo-reply .ns-turn-title-row h2 { margin: 0; font-size: 16px; line-height: 1.55; }
+.demo-reply .ns-turn-summary { margin: 3px 0; font-size: 14px; }
+.turn .demo-tool-trace {
+  display: grid;
+  gap: 3px;
+  margin: 5px 0 9px;
+  padding-left: 10px;
+  border-left: 2px solid #c9d9ce;
+  list-style: none;
+}
+.demo-tool-trace li { margin: 0; color: #53665a; font-size: 12px; line-height: 1.6; }
+.demo-tool-trace strong { margin-right: 8px; color: #395546; font-weight: 600; }
+.demo-reply .ns-audit-details { margin: 5px 0; border: 0; }
+.demo-reply .ns-audit-details[open] { border-left: 1px solid #d5ded7; padding-left: 10px; }
+.demo-reply .ns-agent-action {
+  margin: 9px 0 0;
+  padding: 0 0 0 11px;
+  border: 0;
+  border-left: 2px solid #88ab9b;
+  border-radius: 0;
+  background: transparent;
+}
+.demo-reply .ns-agent-action :is(h3, p) { margin: 0 0 4px; }
+.demo-reply .ns-agent-action .primary-btn { margin-top: 3px; }
+.neptune-demo .ns-guided-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; color: #50695c; font-size: 13px; }
+.neptune-demo #discoveryEvidence { margin: 2px 0 4px; padding: 0; border: 0; }
+.neptune-demo .ns-manual-tools > summary { min-height: 28px; padding: 5px 0; }
+.neptune-demo .agent-pane :is(summary, button, a):focus-visible { outline: 2px solid #548875; outline-offset: 2px; }
+.neptune-demo #send { display: inline-flex; align-items: center; gap: 5px; width: auto; min-height: 32px; padding: 0 10px; border-radius: 7px; }
+.neptune-demo .workspace-send-label { position: static; width: auto; height: auto; clip-path: none; font-size: 13px; }
+@media (max-width: 1023px) {
+  .neptune-demo.in-session .agent-pane { max-height: calc(100dvh - 56px); }
+  .neptune-demo.in-session .compose-zone { flex: none; max-height: 55dvh; overflow-y: auto; }
+}

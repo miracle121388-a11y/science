@@ -5,6 +5,7 @@ import {evaluate} from './public/engine.js';
 import {readStudyMap, mapFromExperiment} from './public/study-map.js';
 import {infer} from './public/logic.js';
 import {discoveryEvidence, discoveryGuide, normalizeDiscovery} from './discovery-agent.mjs';
+import {NEPTUNE_OBSERVATION_ARCHIVES} from './public/neptune-grounding.js';
 
 const reply = (value, status = 200) =>
   Response.json(value, {
@@ -121,7 +122,12 @@ export async function api(request, env, ctx) {
           /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s),
       );
     const discovery = b.phase === 'discovery';
-    const evidence = discovery ? discoveryEvidence(b.context?.evidence) : [];
+    const archives = discovery && b.context?.neptuneLab === true ? NEPTUNE_OBSERVATION_ARCHIVES : [];
+    const evidence = discovery ? discoveryEvidence(b.context?.evidence, archives) : [];
+    const availableEvidence = archives
+      .filter(item => !evidence.some(ev => ev.id === item.id))
+      .map(({id, title}) => ({id, title}));
+    const discoveryOptions = {availableEvidence, agentInitiated: b.context?.agentInitiated === true};
     const outline = b.phase === 'outline';
     const qualitative =
       b.guided &&
@@ -154,6 +160,11 @@ export async function api(request, env, ctx) {
             request: b.context?.request,
             previous: b.context?.previous,
             evidence: promptEvidence,
+            availableEvidence,
+            promptAuthor: discoveryOptions.agentInitiated ? 'agent' : 'user',
+            virtualTelescopeAvailable: b.context?.neptuneLab === true,
+            priorVerification: b.context?.priorVerification,
+            numericalFeedback: b.context?.numericalFeedback,
             stateId: b.context?.stateId,
             verificationError: typeof b.context?.verificationError === 'string'
               ? b.context.verificationError.slice(0, 500)
@@ -258,7 +269,7 @@ export async function api(request, env, ctx) {
     if (discovery) {
       try {
         return reply({
-          discovery: normalizeDiscovery(out, evidence, prompt),
+          discovery: normalizeDiscovery(out, evidence, prompt, discoveryOptions),
           provider: model,
         });
       } catch (firstErr) {
@@ -274,7 +285,7 @@ export async function api(request, env, ctx) {
         );
         out = await generateObject();
         return reply({
-          discovery: normalizeDiscovery(out, evidence, prompt),
+          discovery: normalizeDiscovery(out, evidence, prompt, discoveryOptions),
           provider: model,
         });
       }
