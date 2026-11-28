@@ -340,24 +340,73 @@ export function appendDiscoveryState(session, referenceStates, snapshot, appendF
   return state;
 }
 
-export function candidatePromptsForWorkbench() {
-  return [{
-    id: 'action-propose-hypotheses',
-    role: 'abduction',
-    isActionOnly: true,
-    title: '提出竞争假说',
-    prompt: '请根据当前资料提出能相互区分的假说，写出它们的检验条件和 Prolog 规则。',
-  }];
+const hypothesisPrompt = {
+  label: '提出竞争假说',
+  prompt: '请根据当前资料提出能相互区分的假说，写出各自的检验条件。只用已有资料判断它们的状态。',
+};
+
+export function candidatePromptsForWorkbench({neptuneLab = true} = {}) {
+  if (!neptuneLab) return [{label: '提出假说', prompts: [hypothesisPrompt]}];
+  return [
+    {label: '复核观测', prompts: [
+      {
+        label: '复核布瓦尔星历',
+        prompt: '要判断早期星表误差能否解释天王星偏差，需要从布瓦尔星历及观测记录中对照哪些数据？只根据已提交的资料判断，并指出缺少的数据。',
+      },
+      {
+        label: '比较三座天文台',
+        prompt: '设计一个跨台站对照，区分单台仪器误差和共同的星历偏差。如果已有台站资料，请注明来源并比较同一历元的读数。缺少校准数据时不要估填误差上界。',
+      },
+    ]},
+    {label: '检验假说', prompts: [
+      hypothesisPrompt,
+      {
+        label: '检查木土与彗星约束',
+        prompt: '木星和土星的轨道资料、哈雷彗星的回归记录，分别能怎样检验调整行星质量和修改远距引力的假说？列出实际需要的观测。',
+      },
+      {
+        label: '检查残差随时间变化',
+        prompt: '如果要用天王星的逐历元残差区分长期阻尼、短时扰动和外部引力，需要检查曲线的哪些特征？有序列就用序列检验，缺少时列出所需资料。',
+      },
+    ]},
+    {label: '定量预言', prompts: [
+      {
+        label: '尝试轨道反演',
+        prompt: '如果当前资料足够，请建立模型对比七行星基线与加入未知天体后的残差，并据此提出可供巡天检验的预言。资料不足时，说明还需哪些数据和误差范围。',
+      },
+    ]},
+    {label: '实测检验', prompts: [
+      {
+        label: '检查巡天漏检',
+        prompt: '如何用星图、重复测量和观测覆盖区分巡天漏检与预言落空？有巡天日志就按已有记录检查，缺少时列出要补的记录。',
+      },
+      {
+        label: '用独立观测核对预言',
+        prompt: '请用我提交的望远镜观测逐项核对当前已保存的预言。若预言、观测或误差范围还没给出，请明确指出缺项。',
+      },
+    ]},
+  ];
 }
 
-export function renderEvidenceChoices(host, {disabled, submit}) {
-  const group = el('div', null, 'discovery-stage-group');
-  for (const item of candidatePromptsForWorkbench()) {
-    const trigger = button(item.title, () => submit(item, item.prompt), 'discovery-capsule-trigger');
-    trigger.disabled = Boolean(disabled);
-    group.append(trigger);
+export function renderEvidenceChoices(host, {neptuneLab, disabled, usePrompt}) {
+  const heading = el('p', '候选提示 · 点选填入输入框', 'discovery-evidence-heading');
+  const groups = el('div', null, 'discovery-stage-groups');
+  for (const {label, prompts} of candidatePromptsForWorkbench({neptuneLab})) {
+    const group = el('div', null, 'discovery-stage-group');
+    const choices = el('div', null, 'discovery-evidence-choices');
+    for (const suggestion of prompts) {
+      const capsule = el('div', null, 'discovery-capsule');
+      const trigger = button('', () => usePrompt(suggestion), 'discovery-capsule-trigger');
+      trigger.append(el('strong', suggestion.label));
+      trigger.disabled = Boolean(disabled);
+      trigger.title = suggestion.prompt;
+      capsule.append(trigger);
+      choices.append(capsule);
+    }
+    group.append(el('span', label, 'discovery-stage-label'), choices);
+    groups.append(group);
   }
-  host.replaceChildren(group);
+  host.replaceChildren(heading, groups);
 }
 
 function legacyDiscoverySnapshot(turn, evidence = [], prologVerification = null) {

@@ -311,8 +311,9 @@ function render() {
   evidenceChoices.hidden = !live;
   if (live)
     renderEvidenceChoices(evidenceChoices, {
-      disabled: busy.has(active) || !capabilities.configured,
-      submit: (_item, promptText) => submitDiscovery(s, promptText),
+      neptuneLab: s.reference === 'neptune-lab',
+      disabled: busy.has(active),
+      usePrompt: (suggestion) => fillDiscoveryPrompt(s, suggestion),
     });
   $('#sessions').replaceChildren();
   const publicProjects = new Set();
@@ -398,13 +399,7 @@ function render() {
             onNumericalChange: () => {
               persist(s);
             },
-            useSuggestion: (suggestion) => {
-              s.discoverySuggestion = suggestion;
-              s.draft = suggestion.prompt || '';
-              $('#prompt').value = s.draft;
-              drawDiscoveryRequest(s);
-              $('#prompt').focus();
-            },
+            useSuggestion: (suggestion) => fillDiscoveryPrompt(s, suggestion),
             submitSuggestion:
               !busy.has(active) && capabilities.configured
                 ? (suggestion) => {
@@ -1071,6 +1066,13 @@ async function run(s, opts, retry) {
       else scrollToAgentStart();
     } else render();
   }
+}
+function fillDiscoveryPrompt(session, suggestion) {
+  session.discoverySuggestion = suggestion;
+  session.draft = suggestion.prompt || '';
+  $('#prompt').value = session.draft;
+  drawDiscoveryRequest(session);
+  $('#prompt').focus();
 }
 function drawDiscoveryRequest(session) {
   const hint = $('#discoveryRequest');

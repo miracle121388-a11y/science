@@ -287,28 +287,27 @@ test('archive forks clone prior states and do not reconstruct live evidence', as
   assert.deepEqual(forkedPluto.groundedEvidence, []);
 });
 
-test('workbench prompt bar offers only a generic action', () => {
+test('Neptune workbench offers staged prompts for editing without attaching evidence', () => {
   const prevDoc = globalThis.document;
   globalThis.document = createMiniDom();
   try {
-    const suggestions = candidatePromptsForWorkbench();
-    assert.equal(suggestions.length, 1);
-    const [action] = suggestions;
-    assert.equal(action.role, 'abduction');
-    assert.equal(action.isActionOnly, true);
-    assert.equal(action.groundClauses, undefined);
+    const groups = candidatePromptsForWorkbench();
+    const prompts = groups.flatMap(({prompts}) => prompts);
+    assert.deepEqual(groups.map(({label}) => label), ['复核观测', '检验假说', '定量预言', '实测检验']);
+    assert.equal(prompts.length, 8);
+    assert.equal(candidatePromptsForWorkbench({neptuneLab: false}).flatMap(({prompts}) => prompts).length, 1);
 
     const evidenceHost = globalThis.document.createElement('section');
-    const submitted = [];
-    renderEvidenceChoices(evidenceHost, {
-      evidence: [], disabled: false,
-      submit: (item, prompt) => submitted.push({id: item.id, prompt}),
-    });
+    const drafts = [];
+    renderEvidenceChoices(evidenceHost, {usePrompt: (suggestion) => drafts.push(suggestion)});
     const triggers = evidenceHost.findAll((el) => el.className === 'discovery-capsule-trigger');
-    assert.equal(triggers.length, 1);
-    assert.equal(triggers[0].disabled, false);
-    triggers[0].onclick();
-    assert.deepEqual(submitted, [{id: action.id, prompt: action.prompt}]);
+    assert.equal(triggers.length, prompts.length);
+    for (const trigger of triggers) {
+      assert.equal(trigger.disabled, false);
+      trigger.onclick();
+    }
+    assert.deepEqual(drafts, prompts);
+    for (const suggestion of drafts) assert.deepEqual(Object.keys(suggestion).sort(), ['label', 'prompt']);
   } finally {
     globalThis.document = prevDoc;
   }
