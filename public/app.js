@@ -69,13 +69,6 @@ function persist(s) {
   s.updated = Date.now();
   return saveSession(s).catch((e) => notify('本机保存失败：' + e.message));
 }
-function promptSignIn(s) {
-  const d = dialog('登录后使用模型推演');
-  const link = el('a', '登录并返回这份研究', 'primary-btn');
-  link.href = '/signin-with-chatgpt?return_to=' + encodeURIComponent('/#' + s.id);
-  link.target = '_top';
-  d.append(el('p', '公开成果可直接浏览。登录后可以继续推演你自己的问题。'), link);
-}
 let selectionRevision = 0;
 async function select(s) {
   const revision = ++selectionRevision;
@@ -566,10 +559,6 @@ async function branchFrom(s, base) {
 async function suggest(s, force = false) {
   const d = s.build;
   if (!d || outlines.has(s.id) || !d.question.trim()) return;
-  if (capabilities.requiresSignIn) {
-    if (force) promptSignIn(s);
-    return;
-  }
   const serial = crypto.randomUUID();
   outlines.set(s.id, serial);
   const snapshot = {
@@ -703,7 +692,6 @@ function beginDraft(text) {
   suggest(s);
 }
 function completeDraft(s) {
-  if (capabilities.requiresSignIn) return promptSignIn(s);
   const d = s.build;
   if (!d || busy.has(s.id)) return;
   if (!d.hypothesis.trim() || !d.criterion.trim()) {
@@ -922,12 +910,6 @@ $('#composer').onsubmit = (e) => {
   const text = $('#prompt').value.trim();
   if (!text) {
     $('#prompt').focus();
-    return;
-  }
-  if (capabilities.requiresSignIn) {
-    const s = here() || create();
-    s.draft = text;
-    persist(s).then(() => promptSignIn(s));
     return;
   }
   if (document.body.dataset.screen === 'start') {
@@ -1204,7 +1186,6 @@ $('#pythonTool').append(
 try {
   capabilities = await (await fetch('/api/health')).json();
 } catch {}
-if (capabilities.requiresSignIn) $('.start-send-label').textContent = '登录后开始研究';
 if (capabilities.cloud)
   document.querySelector('.drawer-actions').prepend(cloudUI(here, persist, select, byId));
 try {

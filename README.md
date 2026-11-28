@@ -2,16 +2,16 @@
 
 象理把一个科学问题整理成可以检验的假说。你用中文描述现象，确认已知条件，选择一种解释，再用观测、方程或逻辑规则检验它。每一步都保存在**推演树**上。你可以回到同一个起点，换一种解释，比较两条路线各自需要什么证据。
 
-**[打开交互推演树](https://xiangli-science-lab.tiledpitch5.chatgpt.site/?case=pluto&state=S7)** · [看天王星双假说对照](https://xiangli-science-lab.tiledpitch5.chatgpt.site/uranus.html) · [从空白研究开始](https://xiangli-science-lab.tiledpitch5.chatgpt.site/)
+**[打开交互推演树](https://science.inspiralai.com/?case=pluto&state=S7)** · [看天王星双假说对照](https://science.inspiralai.com/uranus.html) · [从空白研究开始](https://science.inspiralai.com/)
 
-[![冥王星教学案例的 14 个推演状态。当前选中 S7，蓝线标出从 S0 经 S6 到 S7 的路径，右侧显示舍弃该假说的依据。](docs/images/pluto-reasoning-tree.png)](https://xiangli-science-lab.tiledpitch5.chatgpt.site/?case=pluto&state=S7)
+[![冥王星教学案例的 14 个推演状态。当前选中 S7，蓝线标出从 S0 经 S6 到 S7 的路径，右侧显示舍弃该假说的依据。](docs/images/pluto-reasoning-tree.png)](https://science.inspiralai.com/?case=pluto&state=S7)
 
 ## 第一次看，从一个分支开始
 
-两个公开案例都可以直接浏览。在线发起新的模型推演时需要登录。
+在[象理官网](https://science.inspiralai.com/)输入问题并点击「开始研究」，即可免登录使用 DeepSeek 推演。访客的研究记录保存在当前浏览器中。
 
-- **跟踪一个被舍弃的假说。** 打开冥王星树，默认选中 S7「弥散星际尘埃带」。沿高亮线回到 S6，看这条假说从哪里分出；再点「查看这一步的知识图」，查看该状态下的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://xiangli-science-lab.tiledpitch5.chatgpt.site/?case=pluto&state=S7)
-- **比较对同一观测的两种解释。** 天王星案例从约 2.4 角秒的黄经残差开始，一条路线考察未知行星的引力，另一条考察海王星质量参数的误差。点 S5 可以看到两条路线在哪里汇合，以及还要取得哪些观测才能区分它们。[天王星双假说对照图](https://xiangli-science-lab.tiledpitch5.chatgpt.site/uranus.html)
+- **跟踪一个被舍弃的假说。** 打开冥王星树，默认选中 S7「弥散星际尘埃带」。沿高亮线回到 S6，看这条假说从哪里分出；再点「查看这一步的知识图」，查看该状态下的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://science.inspiralai.com/?case=pluto&state=S7)
+- **比较对同一观测的两种解释。** 天王星案例从约 2.4 角秒的黄经残差开始，一条路线考察未知行星的引力，另一条考察海王星质量参数的误差。点 S5 可以看到两条路线在哪里汇合，以及还要取得哪些观测才能区分它们。[天王星双假说对照图](https://science.inspiralai.com/uranus.html)
 
 ## 本地运行
 

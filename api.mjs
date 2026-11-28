@@ -83,7 +83,7 @@ export async function api(request, env, ctx) {
     if (path === '/api/cloud' || path.startsWith('/api/cloud/')) return cloudRoute(request, env);
     if (path === '/api/health')
       return reply({
-        requiresSignIn: !!env.requiresSignIn,
+        requiresSignIn: false,
         cloud: !!env.BUCKET && !!request.headers.get('oai-authenticated-user-id'),
         jobs:
           !!ctx &&
@@ -94,8 +94,6 @@ export async function api(request, env, ctx) {
         model: env.DEEPSEEK_MODEL || 'deepseek-flash',
       });
     if (request.method !== 'POST') return reply({error: '请用 POST 提交请求'}, 405);
-    if (path === '/api/research' && env.requiresSignIn)
-      return reply({error: '请先登录，再使用模型推演。'}, 401);
     const b = await readInput(request);
     if (path === '/api/search') {
       const q = String(b.query || '')
