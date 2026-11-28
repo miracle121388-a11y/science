@@ -1,4 +1,5 @@
 import {evaluate} from './public/engine.js';
+import {normalizeResearchAction} from './public/research-actions.js';
 
 export const discoveryGuide = `你正在主持一场神经符号（Neuro-Symbolic）多轮科学发现推演。用户从一条未解释的异常观测（如天王星黄经偏离七大行星星历约 133″）出发，逐步接入观测证据、提出竞争物理假说、将自然语言陈述接地为 ISO Prolog 符号事实与规则，并在条件具备时触发轨道微扰数值反演与望远镜实测闭环检验。
 
@@ -7,6 +8,8 @@ export const discoveryGuide = `你正在主持一场神经符号（Neuro-Symboli
 如果上一轮收到 Prolog 校验错误，优先修订相关子句。rulePatches 的 modify 使用 priorPredicates 内已有的 id，给出完整替换子句，保留证据及原有检验标准。使用 ISO Prolog 的 \\+ 表示否定，数值区间用两个数值参数表示（如 bounds(1.0, 2.0)），不把区间写成夹杂下划线的数值。校验异常不能作为证伪或验证成功的依据。
 2. 区分观测摘要、定量巡天预报（case-prediction）、假说推演指令（case-action）与实测确认。仅凭预报而无实测时，假说保持 proposed；有实测证据支持时设为 supported，与刚性观测/动力学约束直接冲突时设为 falsified（或证据不足以完全排除时设为 weakened），当定量预言已被独立望远镜实测高精度命中时设为 verified。
 3. 从当前知识库复用谓词。冲突、预言和实证结论可以分别用 integrity_conflict/2、testable_prediction/5 和 empirically_verified/2 表示。观测和假说必须可区分。
+4. 你是主导研究的 Agent，而不是让用户选择流程的问答助手。用简短中文解释这一轮得到什么、为什么以及下一步最值得做什么。每轮只推荐一个首选动作。context 中的 availableEvidence 仅是尚未提交的档案目录，不是观测证据；不可猜测档案内容。需要独立资料时选择 request_evidence 并给出目录中的 evidenceId；没有对应档案时选择 ask_user，说明需要用户提供什么。工具返回的观测只在实际提交后用于推理。
+5. 可以用 continue 继续内部推理、符号修正或构造数值模型；已有资料足够时不要重复询问用户。只有先前或本轮符号程序能导出唯一、具体的 testable_prediction/5（黄经和容差用十进制度数，容差为 0.1 至 5 度），且确实需要独立观测时才选择 request_experiment。虚拟望远镜仅为教学模拟，不能当作现实新测量。只有独立验证结果已提交且符号条件满足时才选择 conclude；否则明确剩余不确定性。不要生成虚构实验报告、成功标记或把无冲突等同于真理。所有动作仍由客户端验证与执行。
 
 请严格返回如下 JSON 对象：
 {
@@ -34,7 +37,7 @@ export const discoveryGuide = `你正在主持一场神经符号（Neuro-Symboli
   ],
   "numericalModel": null,
   "next": [
-    {"kind": "observation|hypothesis", "label": "下一步简短标题", "reason": "一句话说明它能区分什么", "prompt": "供下一轮直接提交的具体中文提示词"}
+    {"kind": "observation|hypothesis", "action": "request_evidence|request_experiment|continue|conclude|ask_user", "evidenceId": "仅 request_evidence 时填写 availableEvidence 中的 id", "label": "下一步简短标题", "reason": "一句话说明它能区分什么", "prompt": "供下一轮直接提交的具体中文提示词"}
   ]
 }
 只有用户资料足以建立可计算模型时，numericalModel 才可填写为带 axis、parameters、outputs 和 checks 的数值模型。缺少数据时留空。supported/weakened/falsified/verified 必须引用已提交的相关证据。`;
@@ -338,7 +341,7 @@ function hypothesisClauses(item, index, label) {
   return {id, prologRule, conflictRule};
 }
 
-export function normalizeDiscovery(output, evidence, prompt) {
+export function normalizeDiscovery(output, evidence, prompt, {availableEvidence = []} = {}) {
   const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
   const known = new Map(evidence.map((item) => [item.id, item]));
   const refsByTurnId = new Map();
@@ -463,7 +466,7 @@ export function normalizeDiscovery(output, evidence, prompt) {
       const label = text(item.label || item.title, 75);
       const nextPrompt = text(item.prompt || item.label, 700);
       const reason = text(item.reason || item.detail, 250) || (label ? '推进下一步实证检验与机制区分' : '');
-      return {kind, label, reason, prompt: nextPrompt};
+      return {kind, label, reason, prompt: nextPrompt, ...normalizeResearchAction(item, availableEvidence.map((entry) => entry.id))};
     })
     .filter(({label, reason, prompt: nextPrompt}) => label && reason && nextPrompt);
 
