@@ -127,7 +127,7 @@ function treePositions(tree, states) {
   return {positions, slots: Math.max(1, slots), comparisons};
 }
 
-function renderBranchTree(panel, states, tree, selected, choose, memory, showGraph, walk, compact) {
+function renderBranchTree(panel, states, tree, selected, choose, memory, showGraph, walk, compact, hideScores = false) {
   const {positions, slots, comparisons} = treePositions(tree, states);
   const current = states[selected];
   const active = new Set([selected]);
@@ -139,7 +139,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     chart = el('div', 'cb-tree-chart'),
     frame = el('div', 'cb-tree-frame'),
     canvas = el('div', 'cb-tree-canvas');
-  const hasScores = states.some((s) => Number.isFinite(s.q));
+  const hasScores = !hideScores && states.some((s) => Number.isFinite(s.q));
   const rowHeight = compact ? 57 : hasScores ? 94 : 84;
   const levels = Math.max(...[...positions.values()].map((p) => p.depth)) + 1;
   const height = levels * rowHeight + 10;
@@ -217,13 +217,13 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
           : s.entryId && s.build?.routes?.[s.build.choice]?.label
             ? s.build.routes[s.build.choice].label + '检验'
             : title.replace(/^检验「(.*)」$/, '$1');
-    b.title = code + ' · ' + title + (Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
+    b.title = code + ' · ' + title + (!hideScores && Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
     b.setAttribute('aria-label', b.title);
     b.style.left = x(i) / 10 + '%';
     b.style.top = y(i) + 'px';
     b.append(el('span', 'cb-state-dot', code));
     if (!compact) b.append(el('span', 'cb-state-caption', caption));
-    if (Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', (compact ? '' : 'Q ') + s.q.toFixed(2)));
+    if (!hideScores && Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', (compact ? '' : 'Q ') + s.q.toFixed(2)));
     canvas.append(b);
     buttons.set(i, b);
   }
@@ -245,7 +245,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     );
     state.title = current.title || '';
     strip.append(state);
-    if (Number.isFinite(current.q)) strip.append(el('span', 'cb-state-q', 'Q ' + current.q.toFixed(2)));
+    if (!hideScores && Number.isFinite(current.q)) strip.append(el('span', 'cb-state-q', 'Q ' + current.q.toFixed(2)));
     chart.append(strip);
   }
   layout.append(chart);
@@ -270,7 +270,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
       );
     const desc = (current.assessment || current.diagnosis || '').split('\n')[0];
     if (desc) side.append(el('p', 'cb-tree-summary', desc));
-    if (Number.isFinite(current.q))
+    if (!hideScores && Number.isFinite(current.q))
       side.append(el('p', 'cb-tree-origin', '原案例搜索评分 Q = ' + current.q.toFixed(2)));
     if (showGraph) side.append(action('查看这一步的知识图', showGraph, 'cb-inspect-state'));
   }
@@ -711,7 +711,7 @@ export function mountCasebook(host, options) {
   const key = String(states[0].id) + '|' + (sourceUrl || '') + '|' + String(states[0].title || '');
   const memory = options.memory || (last?.key === key ? last.memory : {});
   if (!('panel' in memory))
-    Object.assign(memory, {panel: assessmentHost && current.predicates?.length ? 'logic' : 'history', filter: 'all', changes: false});
+    Object.assign(memory, {panel: !options.hideScores && assessmentHost && current.predicates?.length ? 'logic' : 'history', filter: 'all', changes: false});
   const wrapper = el('section', 'casebook'),
     bar = el('div', 'cb-bar'),
     detail = el('div', 'cb-detail');
@@ -842,6 +842,7 @@ export function mountCasebook(host, options) {
       options.onShowGraph,
       walk,
       !!assessmentHost,
+      options.hideScores,
     );
   }
   function assessmentPanel() {
@@ -866,14 +867,13 @@ export function mountCasebook(host, options) {
     if (
       current.rationale ||
       current.nextAction ||
-      Number.isFinite(current.q) ||
-      Number.isFinite(current.visits)
+      (!options.hideScores && (Number.isFinite(current.q) || Number.isFinite(current.visits)))
     ) {
       const d = el('details', 'cb-native-details');
       d.append(el('summary', '', '查看评估依据与下一步'));
       statement(d, '推演依据', current.rationale);
       statement(d, isReference ? '原案例的后续动作' : '后续动作', current.nextAction);
-      if (Number.isFinite(current.q) || Number.isFinite(current.visits))
+      if (!options.hideScores && (Number.isFinite(current.q) || Number.isFinite(current.visits)))
         statement(
           d,
           isReference ? '原案例搜索记录' : '搜索记录',
