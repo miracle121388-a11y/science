@@ -60,18 +60,29 @@ __name(init2, "init");`;
 }
 
 export async function vendors() {
-  const rich = await build({
-    entryPoints: ['rich.mjs'],
-    bundle: true,
-    format: 'esm',
-    platform: 'browser',
-    write: false,
-    minify: true,
-  });
+  const [rich, graphEngine] = await Promise.all([
+    build({
+      entryPoints: ['rich.mjs'],
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      write: false,
+      minify: true,
+    }),
+    build({
+      entryPoints: ['graph-engine.mjs'],
+      bundle: true,
+      format: 'iife',
+      platform: 'browser',
+      write: false,
+      minify: true,
+    }),
+  ]);
   const scryerRaw = await readFile('node_modules/scryer/dist/scryer.js', 'utf8');
   const {jsBytes, wasmBytes} = splitScryerBundle(scryerRaw);
   return {
     '/rich.js': rich.outputFiles[0].contents,
+    '/graph-engine.js': graphEngine.outputFiles[0].contents,
     '/pdf.mjs': await readFile('node_modules/pdfjs-dist/build/pdf.min.mjs'),
     '/pdf.worker.mjs': await readFile('node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
     '/scryer.js': jsBytes,

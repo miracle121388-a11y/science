@@ -360,117 +360,110 @@
 .cb-prolog-shell {
   flex: none;
   margin: 0 0 8px;
-  border: 1px solid #d7e1db;
-  border-radius: 5px;
-  background: #f6faf7;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
   font-size: 12px;
 }
 .cb-embedded .cb-prolog-shell {
   margin: 0;
   border: 0;
-  border-bottom: 1px solid #e7e5de;
+  border-bottom: 1px solid #e6ebf2;
   border-radius: 0;
-}
-.cb-prolog-shell[data-tone='conflict'] {
-  background: #fdf4f4;
-  border-color: #ebc9cd;
-}
-.cb-prolog-shell[data-tone='verified'] {
-  background: #effaf5;
-  border-color: #c2e5d6;
-}
-.cb-prolog-shell[data-tone='prediction'],
-.cb-prolog-shell[data-tone='explained'] {
-  background: #f1f8f7;
-  border-color: #c7dfd9;
-}
-.cb-prolog-shell[data-tone='error'] {
-  background: #fff8ee;
-  border-color: #ead3ae;
+  background: #f8fafc;
 }
 .cb-prolog-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  flex-wrap: nowrap;
+  gap: 8px;
   padding: 5px 12px;
-  min-height: 32px;
+  min-height: 34px;
 }
 .cb-prolog-status,
 .cb-prolog-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
-.cb-prolog-dot {
-  flex: 0 0 7px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #235f59;
-}
-.cb-prolog-shell[data-tone='loading'] .cb-prolog-dot {
-  background: #9a8555;
-}
-.cb-prolog-shell[data-tone='conflict'] .cb-prolog-dot {
-  background: #b43442;
-}
-.cb-prolog-shell[data-tone='verified'] .cb-prolog-dot {
-  background: #0f765e;
-}
-.cb-prolog-shell[data-tone='error'] .cb-prolog-dot {
-  background: #b86c19;
+.cb-prolog-actions {
+  flex: none;
+  margin-left: auto;
+  gap: 8px;
 }
 .cb-prolog-badge {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  color: #1d4e47;
-  overflow-wrap: anywhere;
+  color: #0d7a6f;
+  white-space: nowrap;
+}
+.cb-prolog-shell[data-tone='loading'] .cb-prolog-badge {
+  color: #64748b;
 }
 .cb-prolog-shell[data-tone='conflict'] .cb-prolog-badge {
-  color: #962735;
+  color: #be3a46;
 }
 .cb-prolog-shell[data-tone='verified'] .cb-prolog-badge {
-  color: #0d624e;
+  color: #0b6e5c;
+}
+.cb-prolog-shell[data-tone='prediction'] .cb-prolog-badge,
+.cb-prolog-shell[data-tone='explained'] .cb-prolog-badge {
+  color: #24569e;
 }
 .cb-prolog-shell[data-tone='error'] .cb-prolog-badge {
-  color: #8f4f0e;
+  color: #b45309;
 }
 .cb-prolog-ms {
   flex: none;
-  color: #6b766e;
-  font: 10.5px/1.3 'IBM Plex Mono', ui-monospace, monospace;
+  color: #94a3b8;
+  font: 500 10px/1.2 'IBM Plex Mono', ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .casebook .cb-prolog-toggle {
   flex: none;
-  padding: 2px 8px;
-  border: 1px solid #c9d5cd;
-  border-radius: 4px;
-  background: #fff;
-  color: #1f574f;
-  font: 600 11px/1.4 'IBM Plex Mono', 'PingFang SC', ui-monospace, sans-serif;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid #d5dde7;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #334155;
+  font: 500 11px/1 'IBM Plex Mono', 'PingFang SC', ui-monospace, sans-serif;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.casebook .cb-prolog-toggle:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+  color: #0f172a;
 }
 .casebook .cb-prolog-toggle[aria-expanded='true'] {
-  background: #235f59;
-  border-color: #235f59;
-  color: #fff;
+  background: #0d7a6f;
+  border-color: #0d7a6f;
+  color: #ffffff;
 }
 .cb-prolog-proof {
-  padding: 0 12px 6px;
-  color: #314943;
-  font: 11px/1.45 'IBM Plex Mono', ui-monospace, monospace;
-  overflow-wrap: anywhere;
+  padding: 3px 12px 5px;
+  border-top: 1px solid #edf1f7;
+  background: #ffffff;
+  color: #475569;
+  font: 10.5px/1.4 'IBM Plex Mono', ui-monospace, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cb-prolog-shell[data-tone='conflict'] .cb-prolog-proof {
-  color: #8d2532;
+  background: #fff9f9;
+  color: #9e2d39;
+}
+.cb-prolog-shell[data-tone='verified'] .cb-prolog-proof {
+  color: #0e6355;
 }
 .cb-prolog-drawer:not([hidden]) {
   padding: 8px 12px 10px;
-  border-top: 1px dashed #d5ddd7;
-  background: #fcfcf9;
+  border-top: 1px solid #e6ebf2;
+  background: #ffffff;
 }
 .cb-prolog-presets {
   display: flex;
@@ -480,29 +473,31 @@
 }
 .casebook .cb-prolog-pill {
   padding: 2px 7px;
-  border: 1px solid #d7dcd3;
-  border-radius: 999px;
-  background: #fff;
-  color: #3c4d43;
+  border: 1px solid #dce3ec;
+  border-radius: 5px;
+  background: #f8fafc;
+  color: #475569;
   font-size: 11px;
+  font-weight: 500;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 .casebook .cb-prolog-pill:hover {
-  border-color: #235f59;
-  background: #edf5f3;
-  color: #174c45;
+  border-color: #0d7a6f;
+  background: #f0f9f8;
+  color: #0a5c54;
 }
 .cb-prolog-form {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 3px 4px 3px 8px;
-  border: 1px solid #cfd6cc;
-  border-radius: 4px;
-  background: #fff;
+  border: 1px solid #d5dde7;
+  border-radius: 5px;
+  background: #ffffff;
 }
 .cb-prolog-form:focus-within {
-  border-color: #235f59;
-  box-shadow: 0 0 0 1px #235f5926;
+  border-color: #0d7a6f;
+  box-shadow: 0 0 0 2px rgba(13, 122, 111, 0.12);
 }
 .cb-prolog-prompt {
   flex: none;

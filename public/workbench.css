@@ -926,11 +926,11 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
 .knowledge-pane {
   min-width: 0;
   min-height: 0;
-  background: #fcfcf9;
+  background: #ffffff;
 }
 .knowledge-top {
   min-height: 0;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid #e6ebf2;
 }
 #caseSummary:empty {
   display: none;
@@ -982,10 +982,11 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
 }
 .knowledge-pane .graph-heading {
   justify-content: flex-start;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0 12px;
-  color: #292822;
-  background: #fafaf8;
+  color: #1e293b;
+  background: #ffffff;
+  border-bottom: 1px solid #e6ebf2;
   font-size: 12px;
 }
 .graph-heading h2 {
@@ -1012,31 +1013,35 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
   background: #eeede7;
 }
 .knowledge-pane .dag-scroller,
-.knowledge-pane .dag-work {
+.knowledge-pane .dag-work,
+.knowledge-pane .dag-stage-wrap {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
 .knowledge-pane .dag-work {
-  min-width: 680px;
+  min-width: 640px;
 }
 .knowledge-pane .dag-stage {
   flex: 1;
+  height: 100%;
   min-height: 235px;
 }
 .knowledge-pane .casebook {
   margin: 0;
   border: 0;
   border-radius: 0;
+  background: #ffffff;
+  font-family: 'Plus Jakarta Sans', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
 }
 .knowledge-pane .cb-bar {
   flex-wrap: nowrap;
-  gap: 6px;
-  height: 40px;
+  gap: 8px;
+  height: 36px;
   padding: 0 12px;
-  border-bottom: 1px solid #e7e5de;
-  background: #fafaf8;
+  border-bottom: 1px solid #e6ebf2;
+  background: #ffffff;
 }
 .knowledge-pane .cb-left,
 .knowledge-pane .cb-tools {
@@ -1044,10 +1049,11 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
   height: 100%;
 }
 .knowledge-pane .cb-left {
-  gap: 14px;
+  gap: 16px;
 }
 .knowledge-pane .cb-tools {
   margin-left: auto;
+  gap: 8px;
 }
 .cb-embedded .cb-bar [role='tab'] {
   height: 100%;
@@ -1055,80 +1061,116 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
   border-radius: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #66665d;
+  color: #64748b;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  transition: color 140ms ease, border-color 140ms ease;
 }
 .cb-embedded .cb-bar [role='tab']:is(:hover, [aria-selected='true']) {
-  color: #262923;
+  color: #0f172a;
 }
 .cb-embedded .cb-bar [role='tab'][aria-selected='true'] {
-  border-bottom-color: #235f59;
-  font-weight: 650;
+  border-bottom-color: #0d7a6f;
+  font-weight: 600;
 }
 .cb-embedded :is(.cb-fold, .cb-tree-toggle)::after,
 .cb-embedded .cb-tree-toggle::before,
-.cb-embedded .cb-version-nav[hidden] {
+.cb-embedded .cb-version-nav[hidden],
+.cb-embedded .cb-bar-meta[hidden] {
   display: none;
 }
+.cb-bar-meta {
+  color: #64748b;
+  font: 500 11px/1 'IBM Plex Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+}
 .cb-embedded .cb-version-nav {
-  gap: 4px;
+  gap: 3px;
   border: 0;
   padding: 0;
 }
 .cb-embedded .cb-step,
 .cb-embedded .cb-branch {
   justify-content: center;
-  width: 23px;
-  height: 23px;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border: 1px solid #deddd4;
-  border-radius: 4px;
-  background: #fff;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.cb-embedded .cb-step:hover:not(:disabled),
+.cb-embedded .cb-branch:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+.cb-embedded .cb-branch {
+  margin-left: 0;
 }
 .cb-embedded .cb-branch::before {
   font-size: 15px;
+  color: currentColor;
 }
 .cb-state-count,
 .cb-pred-count,
 .cb-pred-number,
 .cb-tree-meta {
-  color: #727168;
-  font: 11px/1.4 ui-monospace, monospace;
+  color: #64748b;
+  font: 11px/1.4 'IBM Plex Mono', ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .cb-embedded .cb-detail:not([hidden]) {
   border: 0;
   padding: 0;
-  background: #fff;
+  background: #ffffff;
 }
 .cb-embedded .cb-pred-tools {
   justify-content: space-between;
-  gap: 3px 6px;
-  min-height: 36px;
+  gap: 4px 8px;
+  min-height: 34px;
   margin: 0;
   padding: 4px 12px;
-  border-bottom: 1px solid #ebe9e2;
-  background: #fafaf8;
+  border-bottom: 1px solid #e6ebf2;
+  background: #f8fafc;
 }
 .cb-embedded .cb-filters {
-  flex-wrap: wrap;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
   gap: 1px;
+  padding: 2px;
+  border-radius: 6px;
+  background: #eef2f6;
 }
 .cb-embedded .cb-filter {
-  padding: 3px 6px;
-  color: #66665d;
+  padding: 2px 7px;
+  border-radius: 4px;
+  color: #64748b;
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+.cb-embedded .cb-filter:hover {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.55);
 }
 .cb-embedded .cb-filter[aria-pressed='true'] {
-  background: #e9eeeb;
-  color: #235f59;
+  background: #ffffff;
+  color: #0d7a6f;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.07);
 }
 .cb-embedded .cb-predicate {
   display: flex;
   border: 0;
-  border-bottom: 1px solid #efeee8;
+  border-bottom: 1px solid #f1f5f9;
   padding: 0;
 }
 .cb-embedded .cb-pred-line {
@@ -1142,18 +1184,18 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
   border-radius: 0;
 }
 .cb-embedded button.cb-pred-line:hover {
-  background: #f8f8f4;
+  background: #f8fafc;
 }
 .cb-embedded .cb-pred-body {
   min-width: 0;
 }
 .cb-embedded .cb-pred-number {
   flex: none;
-  color: #868378;
+  color: #94a3b8;
 }
 .cb-embedded .cb-pred-code {
   font-size: 11.5px;
-  color: #25364a;
+  color: #1e293b;
 }
 .cb-embedded :is(.cb-pred-title, .cb-kind, .cb-changed) {
   font-size: 11px;
@@ -1284,12 +1326,12 @@ body.in-session #discoveryEvidence .discovery-stage-groups {
   }
   .knowledge-pane .dag-lane {
     gap: 5px;
-    padding-inline: 9px;
+    padding-inline: 10px;
   }
   .knowledge-pane .dag-lane-title {
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: 13px;
+    font-size: 11.5px;
   }
   .knowledge-top {
     display: flex;
