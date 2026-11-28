@@ -38,6 +38,9 @@ import {material} from './materials.js';
 import {resultView, exportEntry} from './results.js';
 import {examples} from './examples.js';
 import {evaluate} from './engine.js';
+import {guideResearch, researchFingerprint} from './guided-research.js';
+import {predictionParameters, resolveResearchAction} from './research-actions.js';
+import {updateDemoComposer} from './neptune-demo.js';
 const $ = (s) => document.querySelector(s),
   byId = new Map(),
   busy = new Set();
@@ -45,6 +48,7 @@ let active = null;
 let capabilities = {};
 const outlines = new Map();
 const labUiStates = new WeakMap();
+const guidedRuns = new WeakMap();
 let bookView, bookKey, bookSession, bookMemory;
 function getLabUiState(s) {
   if (!s) return null;
@@ -87,6 +91,7 @@ const walkthroughSession = (id) =>
     .filter((s) => s.reference === id && s.walkthrough)
     .sort((a, b) => b.updated - a.updated)[0];
 function create() {
+  if (here()) pauseGuidedRun(here());
   const s = {
     id: crypto.randomUUID(),
     title: '新研究',
@@ -105,6 +110,7 @@ function persist(s) {
 }
 let selectionRevision = 0;
 async function select(s) {
+  if (here() && here() !== s) pauseGuidedRun(here());
   const revision = ++selectionRevision;
   const referenceId = s?.reference || (s?.caseSource?.isReference ? 'pluto' : null);
   if (referenceId) {
@@ -305,6 +311,10 @@ function render() {
       ? '就绪'
       : '待运行';
   const live = isDiscovery(s);
+  const neptuneDemo = s?.reference === 'neptune-lab';
+  const guiding = guidedRuns.get(s);
+  document.body.classList.toggle('neptune-demo', neptuneDemo);
+  updateDemoComposer(neptuneDemo);
   const currentSt = stateOf(s);
   const canForkCase = Boolean(
     s &&
@@ -331,12 +341,13 @@ function render() {
   if (live) {
     const stagedIds = new Set((s.stagedEvidence || []).map((ev) => ev.id));
     const groundedIds = new Set(activeDiscoveryEvidence(s).map((ev) => ev.id));
-    // Retain the manual tools in a collapsed, optional drawer.
-    const drawer = el('details', null, 'ns-manual-tools');
-    drawer.append(el('summary', '手动研究工具'));
     const toolHost = el('div');
-    drawer.append(toolHost);
-    evidenceChoices.replaceChildren(drawer);
+    if (neptuneDemo) evidenceChoices.replaceChildren(toolHost);
+    else {
+      const drawer = el('details', null, 'ns-manual-tools');
+      drawer.append(el('summary', '手动研究工具'), toolHost);
+      evidenceChoices.replaceChildren(drawer);
+    }
     evidenceChoices.hidden = false;
     renderEvidenceChoices(toolHost, {
       neptuneLab: s.reference === 'neptune-lab',
@@ -346,6 +357,13 @@ function render() {
       stagedIds,
       groundedIds,
       labState: getLabUiState(s),
+      testedBodyFor: report => {
+        const verification = discoveryEntry(s)?.prologVerification;
+        const prediction = predictionParameters(verification);
+        if (prediction && prediction.longitudeDeg % 360 === report.longitudeDeg &&
+            prediction.toleranceDeg === report.toleranceDeg && report.useStarChart)
+          return verification.predictions[0].body;
+      },
     });
   }
   $('#sessions').replaceChildren();
@@ -375,9 +393,11 @@ function render() {
   if (live)
     brief.append(
       renderDiscoveryBrief({
-        hasTurns: messages.some((message) => message.discovery),
-        onStart: () => submitDiscovery(s, '请分析当前异常与已有知识，提出竞争假说，并自主选择最有价值的下一步检验。'),
-        busy: busy.has(active),
+        hasTurns: neptuneDemo ? messages.length > 0 : messages.some((message) => message.discovery),
+        neptuneLab: neptuneDemo,
+        onStart: () => conductResearch(s, () => submitDiscovery(s,
+          '请分析当前异常与已有知识，提出竞争假说，选择最能区分它们的下一步。', '提出竞争假说', [])),
+        busy: busy.has(active) || Boolean(guiding),
         configured: capabilities.configured,
         forkedFrom: s.forkedFrom,
         currentState: currentSt,
@@ -388,15 +408,20 @@ function render() {
     );
   const root = $('#messages');
   root.replaceChildren();
-  for (const m of messages) {
+  for (const [index, m] of messages.entries()) {
+    // The completed turn already includes the submitted evidence and engine results.
+    if (neptuneDemo && m.agentStep && index !== messages.length - 1) continue;
     const group = el('div', null, 'turn ' + m.role);
     if (m.entryId) group.id = 'turn-' + m.entryId;
     if (m.role === 'user') {
-      group.append(el('p', m.content, 'question'));
+      if (neptuneDemo && m.agentStep) {
+        group.className = 'turn agent-step';
+        group.append(el('p', m.agentStep, 'question'));
+      } else group.append(el('p', m.content, 'question'));
       if (m.discoveryEvidence) group.append(renderDiscoveryEvidence(m.discoveryEvidence));
       for (const ev of m.discoveryEvidences || []) group.append(renderDiscoveryEvidence(ev));
     } else {
-      group.append(
+      if (!neptuneDemo) group.append(
         el(
           'div',
           m.provider === '本地计算' ? '象理 · 本地计算' : '象理',
@@ -405,44 +430,69 @@ function render() {
       );
       if (m.error) {
         group.append(el('p', m.error, 'error'));
-        if (m.retry && !busy.has(s.id)) group.append(button('重试', () => run(s, m.retry, m)));
+        if (m.retry && !busy.has(s.id) && !guiding &&
+            (!neptuneDemo || (index === messages.length - 1 && m.retry.parentId === currentSt?.id)))
+          group.append(button('重试', () => conductResearch(s, () => run(s, m.retry, m))));
       }
-      if (m.discovery)
-        group.append(
-          renderDiscoveryTurn(m, {
-            canContinue: !busy.has(active) && s.selectedState === m.stateId,
-            neptuneLab: s.reference === 'neptune-lab',
-            groundedIds: activeDiscoveryEvidence(s).map(ev => ev.id),
-            executeAction: (action) => executeResearchAction(s, m.stateId, action),
-            inspect: () => {
-              selectDiscoveryState(s, m.stateId);
-              showGraph();
-            },
-            inspectLogic: () => {
-              selectDiscoveryState(s, m.stateId);
-              openCasebookTab('logic');
-            },
-            inspectTree: () => {
-              selectDiscoveryState(s, m.stateId);
-              openCasebookTab('history');
-            },
-            selectPrunedState: (prunedId) => {
-              selectDiscoveryState(s, prunedId);
-              openCasebookTab('history');
-            },
-            onNumericalChange: () => {
-              persist(s);
-            },
-            useSuggestion: (suggestion) => fillDiscoveryPrompt(s, suggestion),
-            submitSuggestion:
-              !busy.has(active) && capabilities.configured
-                ? (suggestion) => {
-                    s.discoverySuggestion = suggestion;
-                    submitDiscovery(s, suggestion.prompt || suggestion.label);
-                  }
-                : null,
-          }),
-        );
+      if (m.discovery) {
+        const selected = s.selectedState === m.stateId;
+        const blockedByError = neptuneDemo && messages.at(-1)?.retry?.parentId === m.stateId;
+        const drawTurn = () => renderDiscoveryTurn(m, {
+          canContinue: !busy.has(active) && !guiding && selected && !blockedByError,
+          neptuneLab: neptuneDemo,
+          action: inspectAction(s, m).action,
+          focusAnswer: () => {
+            const manual = $('#demoManual');
+            if (manual) manual.open = true;
+            $('#prompt').focus();
+          },
+          executeAction: (action) => conductResearch(s, () => executeResearchAction(s, m, action)),
+          inspect: () => {
+            selectDiscoveryState(s, m.stateId);
+            showGraph();
+          },
+          inspectLogic: () => {
+            selectDiscoveryState(s, m.stateId);
+            openCasebookTab('logic');
+          },
+          inspectTree: () => {
+            selectDiscoveryState(s, m.stateId);
+            openCasebookTab('history');
+          },
+          selectPrunedState: (prunedId) => {
+            selectDiscoveryState(s, prunedId);
+            openCasebookTab('history');
+          },
+          onNumericalChange: () => {
+            persist(s);
+            if (neptuneDemo && selected) {
+              render();
+              const audit = document.getElementById('turn-' + m.entryId)?.querySelector('.ns-audit-details');
+              if (audit) audit.open = true;
+            }
+          },
+          useSuggestion: (suggestion) => fillDiscoveryPrompt(s, suggestion),
+          submitSuggestion:
+            !busy.has(active) && capabilities.configured
+              ? (suggestion) => {
+                  s.discoverySuggestion = suggestion;
+                  conductResearch(s, () => submitDiscovery(s, suggestion.prompt || suggestion.label, suggestion.label));
+                }
+              : null,
+        });
+        if (neptuneDemo && !selected) {
+          const archive = el('details', null, 'ns-past-turn');
+          archive.append(el('summary', `${m.stateId} · ${m.discovery.title}`));
+          archive.ontoggle = () => {
+            if (archive.open && archive.childElementCount === 1) archive.append(drawTurn());
+          };
+          group.append(archive);
+        } else {
+          group.append(drawTurn());
+          if (m.pauseNote && !guiding && !busy.has(active))
+            group.append(el('p', m.pauseNote, 'ns-guided-status'));
+        }
+      }
       if (m.plan) {
         const p = m.plan;
         group.append(el('h2', p.title || '研究计划'));
@@ -531,8 +581,15 @@ function render() {
     root.append(group);
   }
   if (busy.has(active)) {
-    const task = el('p', live ? 'Agent 正在分析本轮输入…' : '正在等待 DeepSeek…', 'pending');
-    task.setAttribute('role', 'status');
+    const task = el('div', null, guiding ? 'ns-guided-status' : 'pending');
+    const status = el('span', guiding
+      ? `第 ${guiding.round} 轮 · ${guiding.paused ? '本轮完成后暂停' : '正在推演与校验…'}`
+      : live ? '正在分析本轮输入…' : '正在等待 DeepSeek…');
+    status.setAttribute('role', 'status');
+    task.append(status);
+    if (guiding && !guiding.paused) {
+      task.append(button('暂停', () => { pauseGuidedRun(s); render(); }, 'ns-brief-link'));
+    }
     root.append(task);
   }
   filePanel(s);
@@ -1013,7 +1070,8 @@ async function run(s, opts, retry) {
   s.pending = opts;
   await persist(s);
   render();
-  $('.agent-stream').scrollTop = $('.agent-stream').scrollHeight;
+  if (active === s.id && !guidedRuns.has(s)) $('.agent-stream').scrollTop = $('.agent-stream').scrollHeight;
+  let completed;
   try {
     const files = s.files.slice(-12),
       pics = files.filter((f) => f.data);
@@ -1054,14 +1112,19 @@ async function run(s, opts, retry) {
           ? [opts.submittedItem]
           : [];
       const parentState = allStates(s).find((st) => st.id === opts.parentId) || stateOf(s);
+      // Commit the complete turn together, without moving a user's historical selection.
+      const evolving = {...s, states: [...(s.states || [])]};
+      const originalCount = evolving.states.length;
       const evolved = await evolveDiscoveryTurn({
-        session: s,
+        session: evolving,
         referenceStates: referenceStates(s),
         turn: response.discovery,
         evidence: mergedEvidence,
         parentState,
         entryId: entry.entryId,
       });
+      (s.states ||= []).push(...evolving.states.slice(originalCount));
+      if (s.selectedState === opts.parentId || !s.selectedState) s.selectedState = evolved.trunkState.id;
       entry.stateId = evolved.trunkState.id;
       entry.prunedStates = evolved.prunedStates.map((ps) => ({
         id: ps.id,
@@ -1075,6 +1138,7 @@ async function run(s, opts, retry) {
       entry.clauseDiff = evolved.clauseDiff;
     }
     s.messages.push(entry);
+    completed = entry;
     if (response.result) {
       if (opts.guided || opts.parentId) {
         const completed = resultState(s, referenceStates(s), entry, opts.parentId);
@@ -1105,10 +1169,13 @@ async function run(s, opts, retry) {
     if (active === s.id) {
       render();
       const last = $('#messages').lastElementChild;
-      if (page(s) === 'active') last?.scrollIntoView({block: 'start'});
-      else scrollToAgentStart();
+      if (page(s) === 'active') {
+        if (!guidedRuns.has(s) && (opts.phase !== 'discovery' || !completed || completed.stateId === s.selectedState))
+          last?.scrollIntoView({block: 'start'});
+      } else scrollToAgentStart();
     } else render();
   }
+  return completed;
 }
 function syncPromptHeight() {
   const elPrompt = $('#prompt');
@@ -1142,6 +1209,7 @@ function drawDiscoveryRequest() {
   if (hint) hint.textContent = '';
 }
 function selectDiscoveryState(session, id) {
+  if (session.selectedState !== id) pauseGuidedRun(session);
   session.selectedState = id;
   delete session.discoverySuggestion;
   render();
@@ -1152,12 +1220,12 @@ function selectDiscoveryState(session, id) {
 function discoveryEntry(session) {
   return session?.messages?.find((message) => message.stateId === session.selectedState);
 }
-function activeDiscoveryEvidence(session) {
+function activeDiscoveryEvidence(session, stateId = session?.selectedState) {
   if (!session) return [];
   const states = allStates(session);
   const byStateId = new Map(states.map((st) => [st.id, st]));
   const chainIds = [];
-  let cur = stateOf(session);
+  let cur = byStateId.get(stateId) || stateOf(session);
   const guard = new Set();
   while (cur && !guard.has(cur.id)) {
     guard.add(cur.id);
@@ -1176,35 +1244,91 @@ function activeDiscoveryEvidence(session) {
   }
   return [...out.values()];
 }
-function executeResearchAction(session, stateId, action) {
-  if (busy.has(session.id) || session.selectedState !== stateId || !capabilities.configured) return;
-  let evidence;
-  if (action.action === 'request_evidence') {
-    if (session.reference !== 'neptune-lab') return;
-    evidence = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.id === action.evidenceId);
-    if (!evidence || activeDiscoveryEvidence(session).some(item => item.id === evidence.id)) return;
-  } else if (action.action === 'request_experiment') {
-    if (session.reference !== 'neptune-lab') return;
-    const report = simulateTelescopeObservation(action.parameters);
-    if (!report.ok) return notify(report.error);
-    evidence = {...report.observationItem, source: '虚拟望远镜教学模拟'};
-  } else if (action.action !== 'continue') return;
-  if (evidence) {
-    session.stagedEvidence = [...(session.stagedEvidence || []).filter(x => x.id !== evidence.id), evidence];
-  }
-  session.discoverySuggestion = action;
-  submitDiscovery(session, action.action === 'request_experiment'
-    ? '请根据刚刚提交的虚拟望远镜模拟报告，独立核对已保存的定量预言和容差，不要把模拟当作真实新观测。'
-    : action.prompt || action.label);
+function inspectAction(session, entry) {
+  const evidence = activeDiscoveryEvidence(session, entry.stateId);
+  const model = entry.discovery.numericalModel;
+  const numerical = model && evaluate(model, entry.numericalOverrides || {});
+  const numericalFailure = Boolean(entry.discovery.numericalError ||
+    (numerical && (!numerical.ok || numerical.checks.some(c => !c.passed))));
+  const verification = entry.prologVerification;
+  const action = resolveResearchAction(entry.discovery, {
+    verification, numericalFailure, evidence,
+    groundedIds: evidence.map(item => item.id),
+    archives: session.reference === 'neptune-lab' ? NEPTUNE_OBSERVATION_ARCHIVES : [],
+  });
+  return {
+    action,
+    fingerprint: researchFingerprint(stateOf(session), entry, evidence),
+    checkFailed: verification?.ok !== true || Boolean(verification.conflicts?.length) || numericalFailure,
+  };
 }
 
-function submitDiscovery(session, text) {
+function pauseGuidedRun(session) {
+  const control = guidedRuns.get(session);
+  if (control) control.paused = true;
+}
+
+async function conductResearch(session, first) {
+  if (busy.has(session.id) || guidedRuns.has(session) || here() !== session) return;
+  if (session.reference !== 'neptune-lab') return first();
+  const control = {round: 1, paused: false};
+  guidedRuns.set(session, control);
+  const prior = discoveryEntry(session);
+  try {
+    const stop = await guideResearch({
+      first,
+      initialFingerprint: researchFingerprint(stateOf(session), prior, activeDiscoveryEvidence(session)),
+      isCurrent: entry => !control.paused && here() === session && session.selectedState === entry.stateId,
+      onRound: round => { control.round = round; },
+      inspect: entry => inspectAction(session, entry),
+      execute: (entry, action) => executeResearchAction(session, entry, action),
+    });
+    if (stop) stop.entry.pauseNote = stop.note;
+    else if (control.paused && here() === session && session.messages.at(-1)?.stateId === session.selectedState)
+      session.messages.at(-1).pauseNote = '自动推演已暂停。';
+    await persist(session);
+  } finally {
+    guidedRuns.delete(session);
+    if (here() === session) {
+      render();
+      const latest = session.messages.at(-1);
+      if (!control.paused && latest?.stateId && latest.stateId === session.selectedState) {
+        const stream = $('.agent-stream');
+        const card = document.getElementById('turn-' + latest.entryId);
+        if (card) stream.scrollTop += card.getBoundingClientRect().top - stream.getBoundingClientRect().top - 12;
+      }
+    }
+  }
+}
+
+function executeResearchAction(session, entry, requested) {
+  if (busy.has(session.id) || here() !== session || session.selectedState !== entry.stateId || !capabilities.configured) return;
+  const {action} = inspectAction(session, entry);
+  if (!action || JSON.stringify(action) !== JSON.stringify(requested)) return;
+  let evidence;
+  let label = action.label;
+  if (action.action === 'request_evidence') {
+    evidence = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.id === action.evidenceId);
+    if (!evidence) return;
+    label = '调取档案 · ' + evidence.title;
+  } else if (action.action === 'request_experiment') {
+    const report = simulateTelescopeObservation(action.parameters);
+    if (!report.ok) return notify(report.error);
+    evidence = {...report.observationItem, testedBody: action.body, source: '虚拟望远镜教学模拟'};
+    label = '提交模拟望远镜报告';
+  } else if (action.action !== 'continue') return;
+  return submitDiscovery(session, action.action === 'request_experiment'
+    ? '请根据刚刚提交的虚拟望远镜模拟报告，核对先前保存的定量预言和容差。'
+    : action.prompt || action.label, label, evidence ? [evidence] : []);
+}
+
+function submitDiscovery(session, text, agentStep = null, actionEvidence) {
   if (busy.has(session.id)) return;
   if (!capabilities.configured) return notify('模型服务尚未配置。');
   const parent = stateOf(session);
   const previous = discoveryEntry(session);
   const priorEvidence = activeDiscoveryEvidence(session).filter((ev) => ev.kind !== 'attachment');
-  const staged = [...(session.stagedEvidence || [])];
+  const staged = actionEvidence ?? [...(session.stagedEvidence || [])];
   const mergedPrior = new Map(priorEvidence.map((ev) => [ev.id, ev]));
   for (const item of staged) mergedPrior.set(item.id, item);
   const evidence = [
@@ -1218,23 +1342,27 @@ function submitDiscovery(session, text) {
         kind: 'attachment',
       })),
   ];
-  const request = session.discoverySuggestion?.label;
-  delete session.discoverySuggestion;
-  session.stagedEvidence = [];
-  session.draft = '';
-  $('#prompt').value = '';
+  const request = agentStep || session.discoverySuggestion?.label;
+  if (!actionEvidence) {
+    delete session.discoverySuggestion;
+    session.stagedEvidence = [];
+    session.draft = '';
+    $('#prompt').value = '';
+  }
   session.messages.push({
     role: 'user',
+    ...(agentStep ? {agentStep} : {}),
     content: text,
     discoveryKind: staged.length ? 'evidence' : 'input',
     ...(staged.length ? {discoveryEvidences: staged} : {}),
   });
-  run(session, {
+  return run(session, {
     phase: 'discovery',
     prompt: text,
     parentId: parent?.id || null,
     submittedItems: staged,
     context: {
+      agentInitiated: Boolean(agentStep),
       phenomenon: session.phenomenon || phenomenon,
       neptuneLab: session.reference === 'neptune-lab',
       priorVerification: parent?.prolog,
@@ -1291,7 +1419,12 @@ $('#composer').onsubmit = (e) => {
     return;
   }
   if (isDiscovery(here())) {
-    submitDiscovery(here(), text);
+    const session = here();
+    const suggestion = session.discoverySuggestion;
+    const presetLabel = suggestion?.prompt === text ? suggestion.label : null;
+    const drawer = $('#demoManual');
+    if (drawer) drawer.open = false;
+    conductResearch(session, () => submitDiscovery(session, text, presetLabel));
     return;
   }
   if (document.body.dataset.screen === 'start') {
@@ -1334,6 +1467,7 @@ async function localExample(ex) {
   select(s);
 }
 async function openWalkthrough(id, initialState, restart = false) {
+  if (here() && here().reference !== id) pauseGuidedRun(here());
   const revision = ++selectionRevision;
   let archive;
   try {
@@ -1347,6 +1481,7 @@ async function openWalkthrough(id, initialState, restart = false) {
   s.reference = id;
   s.walkthrough = true;
   if (id === 'neptune-lab') {
+    if (restart && (busy.has(s.id) || guidedRuns.has(s))) return;
     s.title = archive.title;
     if (restart) {
       s.states = [];

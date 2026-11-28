@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {evaluate} from '../public/engine.js';
 import {validateDiagram} from '../public/graph-edit.js';
-import {NEPTUNE_LAB_SEED} from '../public/neptune-grounding.js';
+import {NEPTUNE_LAB_SEED, NEPTUNE_OBSERVATION_ARCHIVES} from '../public/neptune-grounding.js';
 import {verifySymbolicState} from '../public/prolog-engine.js';
 import {
   sanitizePrologClause,
@@ -65,6 +65,10 @@ test('discovery evidence preserves supplied text and does not resolve archived I
   assert.equal(evidence[1].kind, 'case-prediction');
   assert.notEqual(evidence[2].kind, 'invented-kind');
   assert.ok(evidence.every((item) => !Object.hasOwn(item, 'groundClauses')));
+  const archive = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.kind === 'case-prediction');
+  const [forecast, altered] = discoveryEvidence([archive, {...archive, text: '自填预报'}], NEPTUNE_OBSERVATION_ARCHIVES);
+  assert.equal(forecast.source, archive.source);
+  assert.notEqual(altered.source, archive.source);
 });
 
 test('sanitizePrologClause repairs provider formatting and handles malformed or absent clauses', () => {
@@ -143,5 +147,14 @@ test('normalization keeps an executable provider model and does not construct on
 
   const badModel = {...numericalModel, outputs: [{...numericalModel.outputs[0], expression: 'unknown_symbol'}]};
   assert.equal(evaluate(badModel).ok, false);
-  assert.equal(normalizeDiscovery({...providerTurn, numericalModel: badModel}, readings, prompt).numericalModel, undefined);
+  const rejected = normalizeDiscovery({...providerTurn, numericalModel: badModel}, readings, prompt);
+  assert.equal(rejected.numericalModel, undefined);
+  assert.ok(rejected.numericalError);
+});
+
+test('only human input can introduce a quoted user observation', () => {
+  const prompt = '独立仪器也测得相同偏差。';
+  const turn = {...providerTurn, observations: [prompt]};
+  assert.equal(normalizeDiscovery(turn, readings, prompt).observations.length, 1);
+  assert.deepEqual(normalizeDiscovery(turn, readings, prompt, {agentInitiated: true}).observations, []);
 });

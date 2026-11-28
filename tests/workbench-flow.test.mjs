@@ -159,7 +159,7 @@ const signal = {
 const retest = {kind: 'observation', label: '独立复测', reason: '检验信号能否复现', prompt: '提交另一台传感器的读数。'};
 
 test('workbench accumulates explicit rules and archives branches verified by Scryer', async () => {
-  const session = {reference: 'neptune-lab', states: []};
+  const session = {mode: 'discovery', states: []};
   const s0 = appendDiscoveryState(session, [], seedDiscoveryState());
   const initialEvidence = [{
     id: 'case-modern-tables', title: '用户复测记录', text: '两台传感器都读出 12。', kind: 'observation',
@@ -240,6 +240,33 @@ test('workbench accumulates explicit rules and archives branches verified by Scr
   const imported = readArchive(JSON.parse(JSON.stringify(exported)), validateDiagram);
   assert.deepEqual(imported.states.map(({id, parent, sourceStatus}) => [id, parent, sourceStatus]),
     session.states.map(({id, parent, sourceStatus}) => [id, parent, sourceStatus]));
+});
+
+test('Neptune keeps a model-declared discovery pending until its forecast was tested', async () => {
+  const {simulateTelescopeObservation} = await import('../public/neptune-grounding.js');
+  const session = {reference: 'neptune-lab', states: []};
+  const parentState = appendDiscoveryState(session, [], seedDiscoveryState());
+  const turn = {
+    title: '检验候选外行星', summary: '检验搜索窗口。',
+    hypotheses: [
+      {...signal, id: 'outer_planet', status: 'verified', evidence: ['obs_berlin_1846_hit'], prologRule:
+        'testable_prediction(outer_planet, 326.0, 1.0, 8.0, 3.0).'},
+      {...signal, id: 'other', status: 'verified'},
+    ],
+    rulePatches: [{id: 'reported_hit', prologRule: 'empirically_verified(outer_planet, reported_hit).'}],
+  };
+  const pending = await evolveDiscoveryTurn({session, parentState, turn: structuredClone(turn)});
+  assert.equal(pending.prologVerification.verified.length, 1);
+  assert.equal(pending.trunkState.sourceStatus, 'partial');
+  const report = simulateTelescopeObservation({longitudeDeg: 326, toleranceDeg: 1, useStarChart: true});
+  const checkedTurn = structuredClone(turn);
+  const completed = await evolveDiscoveryTurn({
+    session, parentState: pending.trunkState, turn: checkedTurn,
+    evidence: [{...report.observationItem, testedBody: 'outer_planet'}],
+  });
+  assert.equal(completed.trunkState.sourceStatus, 'discovered');
+  assert.equal(completed.trunkState.status, '预测获模拟观测支持');
+  assert.deepEqual(checkedTurn.hypotheses.map(hyp => hyp.status), ['verified', 'proposed']);
 });
 
 test('a verification error leaves provider conclusions unverified', async () => {
@@ -356,7 +383,7 @@ test('turn card renders supplied evidence, symbolic results and numerical contro
     assert.match(text, /数据接地/);
     assert.match(text, /假说与符号知识修改/);
     assert.match(text, /双引擎验证/);
-    assert.match(text, /下一步探索建议/);
+    assert.ok(text.includes(retest.label) && text.includes(retest.reason), 'Shows the selected next step and its rationale');
     assert.match(text, /Scryer Prolog \(WASM\)/);
     assert.match(text, /~ Modified/);
     assert.ok(turnCard.findAll((el) => el.tagName === 'SVG').length >= 1, 'Renders inline SVG numerical chart');
@@ -370,9 +397,11 @@ test('Neptune observation archives and virtual telescope simulator return determ
   const {NEPTUNE_OBSERVATION_ARCHIVES, simulateTelescopeObservation} = await import(
     '../public/neptune-grounding.js'
   );
-  assert.equal(NEPTUNE_OBSERVATION_ARCHIVES.length, 3);
+  assert.equal(NEPTUNE_OBSERVATION_ARCHIVES.filter(item => item.kind === 'observation').length, 3);
+  const forecast = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.kind === 'case-prediction');
+  assert.match(forecast.text, /326°/);
+  assert.doesNotMatch(forecast.text, /326\.87|326°52′/);
   for (const item of NEPTUNE_OBSERVATION_ARCHIVES) {
-    assert.equal(item.kind, 'observation');
     assert.ok(item.text.length > 40);
     assert.ok(item.suggestedPrompt.length > 20);
   }

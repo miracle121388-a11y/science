@@ -341,6 +341,17 @@ export const NEPTUNE_OBSERVATION_ARCHIVES = Object.freeze([
     suggestedPrompt:
       '请根据已载入的天王星 1781–1845 逐历元黄经残差曲线，检验以太阻尼与彗星撞击假说，并对未知外行星进行定量轨道反演，给出 1846 年 9 月的可巡天黄经预言及容差范围。',
   }),
+  Object.freeze({
+    id: 'forecast_search_window',
+    stage: '04 预报',
+    title: '观测前的巡天预报',
+    span: '1846',
+    summary: '复核历史教学案例给出的搜索中心和容差。',
+    text: '【巡天前的预报 · 教学案例 N9】案例给出的候选外行星搜索中心为黄经 326°，搜索容差为 ±1°，预期亮度为 8–9 等，视圆面约 3″。此记录只提供待检验的预报，观测结果尚未知。',
+    source: '本库海王星历史教学案例 · N9 定量巡天预报',
+    kind: 'case-prediction',
+    suggestedPrompt: '请将这份案例预报中的搜索中心与容差写成可执行的定量预言，保留预报来源，然后交由模拟望远镜独立检验。',
+  }),
 ]);
 
 export const NEPTUNE_TRUE_EPHEMERIS_1846 = Object.freeze({
@@ -374,9 +385,9 @@ export function simulateTelescopeObservation({
   }
   const rawTol = Number(toleranceDeg);
   const tol = Number.isFinite(rawTol) ? Math.min(5, Math.max(0.1, rawTol)) : 1.0;
-  const normLon = ((lon % 360) + 360) % 360;
+  const normLon = lon % 360;
   const rawDiff = Math.abs(normLon - NEPTUNE_TRUE_EPHEMERIS_1846.longitudeDeg);
-  const deltaDeg = Number(Math.min(rawDiff, 360 - rawDiff).toFixed(2));
+  const deltaDeg = Math.min(rawDiff, 360 - rawDiff);
   const lonText = formatLongitudeDms(normLon);
   const tolText = tol.toFixed(1);
   const chartText = useStarChart ? '对照柏林学院第 XXI 小时星图' : '未对照星图（仅目视扫描）';
@@ -391,13 +402,14 @@ export function simulateTelescopeObservation({
       longitudeDeg: normLon,
       toleranceDeg: tol,
       useStarChart: Boolean(useStarChart),
-      deltaDeg,
+      deltaDeg: Number(deltaDeg.toFixed(2)),
       reportText: text,
       observationItem: {
         id: `obs_scope_miss_${Math.round(normLon * 10)}_${Math.round(tol * 10)}`,
         title: `巡天未检出 (${lonText} ±${tolText}°)`,
         text,
-        source: '虚拟望远镜实测器 · 1846-09-23 巡天日志',
+        source: '模拟望远镜 · 1846-09-23 场景',
+        simulation: {outcome: 'empty_sky', longitudeDeg: normLon, toleranceDeg: tol, useStarChart: Boolean(useStarChart)},
         kind: 'observation',
       },
       suggestedPrompt: `我在黄经 ${lonText} ±${tolText}°（${chartText}）执行了望远镜巡天，但未检出移动天体。请分析此次空检是说明轨道预言方位存在偏差，还是搜索窗口过窄，并更新下一步反演建议。`,
@@ -414,37 +426,39 @@ export function simulateTelescopeObservation({
       longitudeDeg: normLon,
       toleranceDeg: tol,
       useStarChart: false,
-      deltaDeg,
+      deltaDeg: Number(deltaDeg.toFixed(2)),
       reportText: text,
       observationItem: {
         id: `obs_scope_nochart_${Math.round(normLon * 10)}`,
         title: `无星图巡天漏检 (${lonText})`,
         text,
-        source: '虚拟望远镜实测器 · 1846-09-23 巡天日志（无星图对照）',
+        source: '模拟望远镜 · 1846-09-23 无星图场景',
+        simulation: {outcome: 'missed_no_chart', longitudeDeg: normLon, toleranceDeg: tol, useStarChart: false},
         kind: 'observation',
       },
       suggestedPrompt: `我在黄经 ${lonText} ±${tolText}° 执行了无星图目视巡天，未当场识别出移动天体。请区分“巡天方法漏检”与“预言方位落空”，并说明需要补充哪些星图比对或次夜复测判据。`,
     };
   }
 
-  const text = `【1846-09-23 柏林天文台望远镜实测报告 · 命中目标】以黄经 ${lonText}（${normLon.toFixed(2)}°）为中心、容差 ±${tolText}° 并对照柏林学院第 XXI 小时星图搜寻，在宝瓶座黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeDeg}°，距预言中心仅 ${deltaDeg.toFixed(2)}°）发现一颗星图未录的 ${NEPTUNE_TRUE_EPHEMERIS_1846.magnitude.toFixed(1)} 等天体；高倍目镜下呈可分辨行星视圆面（直径约 ${NEPTUNE_TRUE_EPHEMERIS_1846.diskArcsec.toFixed(1)}″），9 月 24 日复测确认其沿黄道以行星角速度逆行移动。`;
+  const text = `【模拟望远镜报告 · 柏林 1846-09-23 场景 · 命中目标】以黄经 ${lonText}（${normLon.toFixed(2)}°）为中心、容差 ±${tolText}° 并对照柏林学院第 XXI 小时星图搜寻，在宝瓶座黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeDeg}°，距预言中心仅 ${deltaDeg.toFixed(2)}°）发现一颗星图未录的 ${NEPTUNE_TRUE_EPHEMERIS_1846.magnitude.toFixed(1)} 等天体；高倍目镜下呈可分辨行星视圆面（直径约 ${NEPTUNE_TRUE_EPHEMERIS_1846.diskArcsec.toFixed(1)}″），9 月 24 日复测确认其沿黄道以行星角速度逆行移动。`;
   return {
     ok: true,
     outcome: 'hit',
-    badge: '实测捕获',
-    title: `实测捕获未知行星 · ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（偏离 ${deltaDeg.toFixed(2)}°）`,
+    badge: '模拟命中',
+    title: `模拟巡天命中 · ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（偏离 ${deltaDeg.toFixed(2)}°）`,
     longitudeDeg: normLon,
     toleranceDeg: tol,
     useStarChart: true,
-    deltaDeg,
+    deltaDeg: Number(deltaDeg.toFixed(2)),
     reportText: text,
     observationItem: {
       id: 'obs_berlin_1846_hit',
-      title: `柏林望远镜实测捕获 (${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel})`,
+      title: `模拟望远镜命中 (${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel})`,
       text,
-      source: '柏林天文台 1846-09-23 / 09-24 实测报告（伽勒 / 达雷斯特 · 柏林 XXI 星图）',
+      source: '模拟望远镜 · 复现柏林 1846-09-23 / 09-24 场景',
+      simulation: {outcome: 'hit', longitudeDeg: normLon, toleranceDeg: tol, useStarChart: true},
       kind: 'observation',
     },
-    suggestedPrompt: `望远镜已在黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（距设定中心 ${deltaDeg.toFixed(2)}°）对照柏林 XXI 星图捕获一颗 8.0 等、视圆面 2.5″ 且次夜逆行移动的未知行星。请核对定量预言，并在 Prolog 知识库中检验是否达成 empirically_verified 实证闭环。`,
+    suggestedPrompt: `模拟望远镜已在黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（距设定中心 ${deltaDeg.toFixed(2)}°）对照柏林 XXI 星图捕获一颗 8.0 等、视圆面 2.5″ 且次夜逆行移动的未知行星。请核对定量预言，并在 Prolog 知识库中检验是否达成 empirically_verified 实证闭环。`,
   };
 }
