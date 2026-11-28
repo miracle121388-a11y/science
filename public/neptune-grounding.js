@@ -303,3 +303,148 @@ export const NEPTUNE_LAB_SEED = {
     edges: SEED_EDGES,
   },
 };
+
+export const NEPTUNE_OBSERVATION_ARCHIVES = Object.freeze([
+  Object.freeze({
+    id: 'obs_three_observatories',
+    stage: '01 观测',
+    title: '三座天文台与布瓦尔星历',
+    span: '1781–1845',
+    summary: '格林尼治、巴黎与柯尼斯堡同步记录 +133″ 偏离；剔除 19 次古星表后现代观测仍超 2 角分。',
+    text: '【三台站同步天体测量与布瓦尔星历复核（1781–1845）】格林尼治（艾里子午环）、巴黎（阿喇戈子午仪）与柯尼斯堡（贝塞尔定标，单次测角不确定度 ±0.8″）在 1845 年历元独立测得天王星黄经较七大行星牛顿星历一致偏离 +133″（逾 2 角分），台站间互差小于 1.5″。此外，即便完全剔除 1690–1771 年全部 19 次古星表误录、仅用 1781–1845 年现代高精度子午观测拟合（布瓦尔 1821 星历检验），天王星残差在 1845 年仍超过 120″。',
+    source: '格林尼治 / 巴黎 / 柯尼斯堡天文台 1781–1845 归算记录 · 布瓦尔星历 (1821)',
+    kind: 'observation',
+    suggestedPrompt:
+      '请基于已载入的三座天文台同步观测与布瓦尔星历复核记录，检验“古星表误差”和“单台仪器系统偏差”两项假说是否与观测直接冲突，并在 Prolog 知识库中接地事实与剪枝冲突分支。',
+  }),
+  Object.freeze({
+    id: 'obs_giants_halley',
+    stage: '02 约束',
+    title: '木土卫星定质量与哈雷彗星回归',
+    span: '1759–1835',
+    summary: '木土质量由卫星周期锁定至 <0.2%；哈雷彗星 35.1 AU 远日点回归严格符合平方反比引力。',
+    text: '【外行星质量锁定与远距万有引力检验（1759–1835）】由木星伽利略卫星与土星泰坦轨道周期独立测得木星质量 317.8 M⊕、土星质量 95.2 M⊕（相对不确定度 <0.2%），且木土 5:2 大不等周期与牛顿摄动完美吻合，不存在为凑合天王星而大幅调整木土质量的空间。同时，哈雷彗星在 1759 年与 1835 年两次回归中，轨道远日点延伸至 35.1 AU（远超天王星 19.2 AU），其过近日点时刻与标准牛顿平方反比万有引力预报吻合至数小时内。',
+    source: '贝塞尔 / 拉普拉斯卫星定质量记录 · 1759/1835 哈雷彗星回归历表',
+    kind: 'observation',
+    suggestedPrompt:
+      '请结合已载入的木土卫星定质量与哈雷彗星 35.1 AU 回归记录，检验“微调木土质量”与“修改远距平方反比引力定律”两项假说，剪枝冲突分支并保留仍可成立的竞争假说。',
+  }),
+  Object.freeze({
+    id: 'obs_uranus_residuals',
+    stage: '03 残差',
+    title: '天王星逐历元黄经残差曲线',
+    span: '1781–1845',
+    summary: '1781–1822 持续超前（峰值 +68″），1822 会合后转为滞后减速，1845 偏离达 133″。',
+    text: '【天王星 1781–1845 逐历元黄经残差时间序列】以七大行星基准星历扣除木土摄动后，天王星黄经残差随历元呈光滑连续变号波形：1781 年 0″，1790 年 +12″，1800 年 +24″，1810 年 +45″，1822 年在黄经约 280° 附近达正向超前峰值 +68″；1822 年会合拐点之后切向加速度反转，天王星持续减速滞后，1830 年相对峰值回落，1838 年偏离突破 -72″，至 1845 年相对 1821 星历总偏离达 133″。该光滑变号特征与单调衰减的以太阻尼或 1822 年前后的瞬时彗星撞击折点不符，指向一颗位于天王星轨道之外的未知大质量行星在 1822 年前后发生合相摄动。',
+    source: '勒维耶 (1846) / 亚当斯 (1845) 天王星 1781–1845 残差归算序列',
+    kind: 'observation',
+    suggestedPrompt:
+      '请根据已载入的天王星 1781–1845 逐历元黄经残差曲线，检验以太阻尼与彗星撞击假说，并对未知外行星进行定量轨道反演，给出 1846 年 9 月的可巡天黄经预言及容差范围。',
+  }),
+]);
+
+export const NEPTUNE_TRUE_EPHEMERIS_1846 = Object.freeze({
+  date: '1846-09-23',
+  longitudeDeg: 326.87,
+  longitudeLabel: '326°52′',
+  magnitude: 8.0,
+  diskArcsec: 2.5,
+  constellation: '宝瓶座',
+});
+
+function formatLongitudeDms(deg) {
+  const norm = ((deg % 360) + 360) % 360;
+  const whole = Math.floor(norm);
+  const mins = Math.round((norm - whole) * 60);
+  if (mins === 60) return `${(whole + 1) % 360}°00′`;
+  return `${whole}°${String(mins).padStart(2, '0')}′`;
+}
+
+export function simulateTelescopeObservation({
+  longitudeDeg,
+  toleranceDeg = 1.0,
+  useStarChart = true,
+} = {}) {
+  const lon = Number(longitudeDeg);
+  if (!Number.isFinite(lon) || lon < 0 || lon > 360) {
+    return {
+      ok: false,
+      error: '请输入 0° 至 360° 之间的有效预测黄经。',
+    };
+  }
+  const rawTol = Number(toleranceDeg);
+  const tol = Number.isFinite(rawTol) ? Math.min(5, Math.max(0.1, rawTol)) : 1.0;
+  const normLon = ((lon % 360) + 360) % 360;
+  const rawDiff = Math.abs(normLon - NEPTUNE_TRUE_EPHEMERIS_1846.longitudeDeg);
+  const deltaDeg = Number(Math.min(rawDiff, 360 - rawDiff).toFixed(2));
+  const lonText = formatLongitudeDms(normLon);
+  const tolText = tol.toFixed(1);
+  const chartText = useStarChart ? '对照柏林学院第 XXI 小时星图' : '未对照星图（仅目视扫描）';
+
+  if (deltaDeg > tol) {
+    const text = `【1846-09-23 虚拟望远镜巡天报告 · 未检出】以黄经 ${lonText}（${normLon.toFixed(2)}°）为中心、容差 ±${tolText}°、${chartText}搜寻，视场内仅记录到已知星表恒星，未发现 8–9 等未编目移动天体或可分辨视圆面。`;
+    return {
+      ok: true,
+      outcome: 'empty_sky',
+      badge: '未检出',
+      title: `空天区巡天 · ${lonText} ±${tolText}° 未发现目标`,
+      longitudeDeg: normLon,
+      toleranceDeg: tol,
+      useStarChart: Boolean(useStarChart),
+      deltaDeg,
+      reportText: text,
+      observationItem: {
+        id: `obs_scope_miss_${Math.round(normLon * 10)}_${Math.round(tol * 10)}`,
+        title: `巡天未检出 (${lonText} ±${tolText}°)`,
+        text,
+        source: '虚拟望远镜实测器 · 1846-09-23 巡天日志',
+        kind: 'observation',
+      },
+      suggestedPrompt: `我在黄经 ${lonText} ±${tolText}°（${chartText}）执行了望远镜巡天，但未检出移动天体。请分析此次空检是说明轨道预言方位存在偏差，还是搜索窗口过窄，并更新下一步反演建议。`,
+    };
+  }
+
+  if (!useStarChart) {
+    const text = `【1846-09-23 虚拟望远镜巡天报告 · 暗星混淆漏检】以黄经 ${lonText}（${normLon.toFixed(2)}°）为中心、容差 ±${tolText}° 目视扫视该天区，因未启用柏林学院第 XXI 小时星图逐星比对且未立即进行次夜位移复测，视场内 8.0 等目标混入数十颗未编目暗星中未能当场识别（历史查里斯漏检效应）。`;
+    return {
+      ok: true,
+      outcome: 'missed_no_chart',
+      badge: '暗星漏检',
+      title: `巡天漏检 · ${lonText} 未启用星图比对`,
+      longitudeDeg: normLon,
+      toleranceDeg: tol,
+      useStarChart: false,
+      deltaDeg,
+      reportText: text,
+      observationItem: {
+        id: `obs_scope_nochart_${Math.round(normLon * 10)}`,
+        title: `无星图巡天漏检 (${lonText})`,
+        text,
+        source: '虚拟望远镜实测器 · 1846-09-23 巡天日志（无星图对照）',
+        kind: 'observation',
+      },
+      suggestedPrompt: `我在黄经 ${lonText} ±${tolText}° 执行了无星图目视巡天，未当场识别出移动天体。请区分“巡天方法漏检”与“预言方位落空”，并说明需要补充哪些星图比对或次夜复测判据。`,
+    };
+  }
+
+  const text = `【1846-09-23 柏林天文台望远镜实测报告 · 命中目标】以黄经 ${lonText}（${normLon.toFixed(2)}°）为中心、容差 ±${tolText}° 并对照柏林学院第 XXI 小时星图搜寻，在宝瓶座黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeDeg}°，距预言中心仅 ${deltaDeg.toFixed(2)}°）发现一颗星图未录的 ${NEPTUNE_TRUE_EPHEMERIS_1846.magnitude.toFixed(1)} 等天体；高倍目镜下呈可分辨行星视圆面（直径约 ${NEPTUNE_TRUE_EPHEMERIS_1846.diskArcsec.toFixed(1)}″），9 月 24 日复测确认其沿黄道以行星角速度逆行移动。`;
+  return {
+    ok: true,
+    outcome: 'hit',
+    badge: '实测捕获',
+    title: `实测捕获未知行星 · ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（偏离 ${deltaDeg.toFixed(2)}°）`,
+    longitudeDeg: normLon,
+    toleranceDeg: tol,
+    useStarChart: true,
+    deltaDeg,
+    reportText: text,
+    observationItem: {
+      id: 'obs_berlin_1846_hit',
+      title: `柏林望远镜实测捕获 (${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel})`,
+      text,
+      source: '柏林天文台 1846-09-23 / 09-24 实测报告（伽勒 / 达雷斯特 · 柏林 XXI 星图）',
+      kind: 'observation',
+    },
+    suggestedPrompt: `望远镜已在黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（距设定中心 ${deltaDeg.toFixed(2)}°）对照柏林 XXI 星图捕获一颗 8.0 等、视圆面 2.5″ 且次夜逆行移动的未知行星。请核对定量预言，并在 Prolog 知识库中检验是否达成 empirically_verified 实证闭环。`,
+  };
+}

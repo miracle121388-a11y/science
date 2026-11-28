@@ -1,8 +1,13 @@
 import {button, el, nf} from './ui.js';
 import {evaluate} from './engine.js';
 import {appendState} from './discovery.js';
-import {NEPTUNE_LAB_SEED} from './neptune-grounding.js';
+import {
+  NEPTUNE_LAB_SEED,
+  NEPTUNE_OBSERVATION_ARCHIVES,
+  simulateTelescopeObservation,
+} from './neptune-grounding.js';
 
+export {NEPTUNE_OBSERVATION_ARCHIVES, simulateTelescopeObservation};
 export const phenomenon = NEPTUNE_LAB_SEED.phenomenon;
 
 const VERDICT_META = {
@@ -388,8 +393,7 @@ export function candidatePromptsForWorkbench({neptuneLab = true} = {}) {
   ];
 }
 
-export function renderEvidenceChoices(host, {neptuneLab, disabled, usePrompt}) {
-  const heading = el('p', '候选提示 · 点选填入输入框', 'discovery-evidence-heading');
+function buildPromptGroups({neptuneLab, disabled, usePrompt}) {
   const groups = el('div', null, 'discovery-stage-groups');
   for (const {label, prompts} of candidatePromptsForWorkbench({neptuneLab})) {
     const group = el('div', null, 'discovery-stage-group');
@@ -406,7 +410,240 @@ export function renderEvidenceChoices(host, {neptuneLab, disabled, usePrompt}) {
     group.append(el('span', label, 'discovery-stage-label'), choices);
     groups.append(group);
   }
-  host.replaceChildren(heading, groups);
+  return groups;
+}
+
+export function renderEvidenceChoices(
+  host,
+  {
+    neptuneLab = true,
+    disabled = false,
+    usePrompt,
+    onStageObservation = null,
+    stagedIds = new Set(),
+    groundedIds = new Set(),
+    labState = null,
+  },
+) {
+  const promptGroups = buildPromptGroups({neptuneLab, disabled, usePrompt});
+  if (!neptuneLab || typeof onStageObservation !== 'function') {
+    const heading = el('p', '候选提示 · 点选填入输入框', 'discovery-evidence-heading');
+    host.replaceChildren(heading, promptGroups);
+    return;
+  }
+
+  const state = labState || {
+    tab: 'archives',
+    selectedArchiveId: NEPTUNE_OBSERVATION_ARCHIVES[0].id,
+    longitude: '326',
+    tolerance: '1.0',
+    useStarChart: true,
+    lastResult: null,
+  };
+  if (!['archives', 'telescope', 'prompts'].includes(state.tab)) state.tab = 'archives';
+
+  const wrap = el('div', null, 'lab-bar');
+  const head = el('div', null, 'lab-bar-head');
+  const tabs = el('div', null, 'lab-tabs');
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', '实验数据与推演工具');
+
+  const panels = {};
+
+  function activateTab(key) {
+    state.tab = key;
+    for (const btn of tabs.children) {
+      const active = btn.dataset.labTab === key;
+      btn.setAttribute('aria-selected', String(active));
+    }
+    for (const [panelKey, panelEl] of Object.entries(panels)) {
+      panelEl.hidden = panelKey !== key;
+    }
+  }
+
+  for (const [key, label] of [
+    ['archives', '观测档案'],
+    ['telescope', '望远镜实测'],
+    ['prompts', '推演提示'],
+  ]) {
+    const tabBtn = button(label, () => activateTab(key), 'lab-tab');
+    tabBtn.dataset.labTab = key;
+    tabBtn.setAttribute('role', 'tab');
+    tabBtn.setAttribute('aria-selected', String(state.tab === key));
+    tabs.append(tabBtn);
+  }
+  head.append(tabs);
+  wrap.append(head);
+
+  // Panel 1: Historical Observation Archives
+  const archivesPanel = el('div', null, 'lab-panel');
+  archivesPanel.setAttribute('role', 'tabpanel');
+  const grid = el('div', null, 'lab-archive-grid');
+  const previewHost = el('div', null, 'lab-preview-host');
+
+  function renderArchivePreview() {
+    previewHost.replaceChildren();
+    const item =
+      NEPTUNE_OBSERVATION_ARCHIVES.find((a) => a.id === state.selectedArchiveId) ||
+      NEPTUNE_OBSERVATION_ARCHIVES[0];
+    if (!item) return;
+    const isStaged = stagedIds.has(item.id);
+    const isGrounded = groundedIds.has(item.id);
+    const box = el('div', null, 'lab-preview');
+    const previewBody = el('div', null, 'lab-preview-body');
+    previewBody.append(
+      el('p', item.summary, 'lab-preview-summary'),
+      el('span', item.source, 'lab-preview-source'),
+    );
+    const loadBtn = button(
+      isStaged ? '已挂载 · 填入提示' : isGrounded ? '已接地 · 再次引用' : '载入观测并提问',
+      () => onStageObservation(item, item.suggestedPrompt),
+      'lab-action-btn',
+    );
+    loadBtn.disabled = Boolean(disabled);
+    box.append(previewBody, loadBtn);
+    previewHost.append(box);
+  }
+
+  for (const item of NEPTUNE_OBSERVATION_ARCHIVES) {
+    const isStaged = stagedIds.has(item.id);
+    const isGrounded = groundedIds.has(item.id);
+    const cardBtn = button(
+      '',
+      () => {
+        state.selectedArchiveId = item.id;
+        for (const child of grid.children) {
+          child.setAttribute('aria-pressed', String(child.dataset.archiveId === item.id));
+        }
+        renderArchivePreview();
+      },
+      'lab-archive-card' + (isStaged ? ' is-staged' : isGrounded ? ' is-grounded' : ''),
+    );
+    cardBtn.dataset.archiveId = item.id;
+    cardBtn.setAttribute('aria-pressed', String(state.selectedArchiveId === item.id));
+    const topRow = el('span', null, 'lab-archive-top');
+    topRow.append(
+      el('span', item.stage, 'lab-archive-stage'),
+      el('span', isStaged ? '已挂载' : isGrounded ? '已接地' : item.span, 'lab-archive-span'),
+    );
+    cardBtn.append(topRow, el('strong', item.title, 'lab-archive-title'));
+    grid.append(cardBtn);
+  }
+  renderArchivePreview();
+  archivesPanel.append(grid, previewHost);
+  panels.archives = archivesPanel;
+
+  // Panel 2: Parameterized Virtual Telescope Simulator
+  const scopePanel = el('div', null, 'lab-panel');
+  scopePanel.setAttribute('role', 'tabpanel');
+  const controls = el('div', null, 'lab-scope-controls');
+
+  const lonField = el('label', null, 'lab-scope-field');
+  lonField.append(el('span', '目标黄经 (°)'));
+  const lonInput = el('input');
+  lonInput.type = 'number';
+  lonInput.step = '0.1';
+  lonInput.min = '0';
+  lonInput.max = '360';
+  lonInput.placeholder = '如 326';
+  lonInput.value = state.longitude ?? '';
+  lonInput.disabled = Boolean(disabled);
+  lonInput.oninput = () => {
+    state.longitude = lonInput.value;
+  };
+  lonField.append(lonInput);
+
+  const tolField = el('label', null, 'lab-scope-field is-narrow');
+  tolField.append(el('span', '容差 (±°)'));
+  const tolInput = el('input');
+  tolInput.type = 'number';
+  tolInput.step = '0.1';
+  tolInput.min = '0.1';
+  tolInput.max = '5';
+  tolInput.value = state.tolerance ?? '1.0';
+  tolInput.disabled = Boolean(disabled);
+  tolInput.oninput = () => {
+    state.tolerance = tolInput.value;
+  };
+  tolField.append(tolInput);
+
+  const chartToggle = el('label', null, 'lab-scope-check');
+  const chartBox = el('input');
+  chartBox.type = 'checkbox';
+  chartBox.checked = state.useStarChart !== false;
+  chartBox.disabled = Boolean(disabled);
+  chartBox.onchange = () => {
+    state.useStarChart = chartBox.checked;
+  };
+  chartToggle.append(chartBox, el('span', '柏林 XXI 星图'));
+
+  const readoutHost = el('div', null, 'lab-scope-readout-host');
+
+  function renderScopeReadout() {
+    readoutHost.replaceChildren();
+    const res = state.lastResult;
+    if (!res) {
+      readoutHost.append(
+        el(
+          'p',
+          '输入轨道反演得到的预测黄经与容差，模拟 1846 年 9 月 23 日柏林天文台望远镜实测。',
+          'lab-scope-hint',
+        ),
+      );
+      return;
+    }
+    if (!res.ok) {
+      readoutHost.append(el('p', res.error, 'lab-scope-error'));
+      return;
+    }
+    const card = el('div', null, `lab-scope-readout is-${res.outcome}`);
+    const body = el('div', null, 'lab-scope-readout-body');
+    const titleRow = el('div', null, 'lab-scope-readout-head');
+    titleRow.append(
+      el('span', res.badge, 'lab-scope-badge'),
+      el('strong', res.title),
+    );
+    body.append(titleRow, el('p', res.reportText));
+    const attachBtn = button(
+      stagedIds.has(res.observationItem.id) ? '已挂载报告' : '载入实测报告',
+      () => onStageObservation(res.observationItem, res.suggestedPrompt),
+      'lab-action-btn',
+    );
+    attachBtn.disabled = Boolean(disabled);
+    card.append(body, attachBtn);
+    readoutHost.append(card);
+  }
+
+  const runScopeBtn = button(
+    '指向观测',
+    () => {
+      state.longitude = lonInput.value;
+      state.tolerance = tolInput.value;
+      state.useStarChart = chartBox.checked;
+      state.lastResult = simulateTelescopeObservation({
+        longitudeDeg: state.longitude,
+        toleranceDeg: state.tolerance,
+        useStarChart: state.useStarChart,
+      });
+      renderScopeReadout();
+    },
+    'lab-scope-run',
+  );
+  runScopeBtn.disabled = Boolean(disabled);
+  controls.append(lonField, tolField, chartToggle, runScopeBtn);
+  renderScopeReadout();
+  scopePanel.append(controls, readoutHost);
+  panels.telescope = scopePanel;
+
+  // Panel 3: Staged Editable Prompts (preserves all 8 .discovery-capsule-trigger elements)
+  const promptsPanel = el('div', null, 'lab-panel');
+  promptsPanel.setAttribute('role', 'tabpanel');
+  promptsPanel.append(promptGroups);
+  panels.prompts = promptsPanel;
+
+  wrap.append(archivesPanel, scopePanel, promptsPanel);
+  activateTab(state.tab);
+  host.replaceChildren(wrap);
 }
 
 function legacyDiscoverySnapshot(turn, evidence = [], prologVerification = null) {
@@ -1050,54 +1287,24 @@ export function renderDiscoveryBrief({
   configured,
   restart,
   forkedFrom,
-  currentState,
-  openLogic,
-  openTree,
 }) {
   const card = el('section', null, 'case-exercise ns-brief-card');
-  const top = el('div', null, 'ns-brief-top');
-  const badgeText = forkedFrom
-    ? `分支自 ${forkedFrom.stateId} · 交互式推演`
-    : '神经符号推演 · Scryer Prolog WASM';
-  top.append(
-    el('span', badgeText, 'ns-kicker-pill'),
-    currentState
-      ? el(
-          'span',
-          `当前状态 ${currentState.id} · ${currentState.predicates?.length || 0} 条子句 · ${currentState.graph?.nodes?.length || 0} 节点`,
-          'ns-state-pill',
-        )
-      : '',
-  );
-  card.append(
-    top,
-    el('h2', forkedFrom ? `${forkedFrom.sourceTitle || '案例'} · 状态 ${forkedFrom.stateId} 交互分支` : '海王星发现 · 天王星 133″ 轨道异常工作台'),
-    el('p', phenomenon),
-  );
-  if (!configured) {
-    card.append(el('p', '模型服务尚未配置 API 密钥，连接后即可驱动多轮实时神经符号推演。', 'exercise-note'));
-  }
-  const actions = el('div', null, 'exercise-choices');
-  if (openLogic) {
-    actions.append(button('查看当前 Prolog 知识库', openLogic, 'tool-btn'));
-  }
-  if (openTree) {
-    actions.append(button('查看状态搜索树', openTree, 'tool-btn'));
-  }
+  const head = el('div', null, 'ns-brief-top');
+  const titleText = forkedFrom
+    ? `${forkedFrom.sourceTitle || '案例'} · 源自 ${forkedFrom.stateId}`
+    : '天王星 133″ 轨道异常';
+  head.append(el('h2', titleText));
   if (hasTurns && restart) {
-    const trigger = button('重置回初始基线 (S0)', restart, 'tool-btn');
+    const trigger = button('重置', restart, 'ns-brief-link');
     trigger.disabled = busy;
-    actions.append(trigger);
+    head.append(trigger);
   }
-  if (actions.childElementCount) card.append(actions);
-  if (!hasTurns) {
-    card.append(
-      el(
-        'p',
-        '输入你的观测、添加研究资料，或让 Agent 从当前知识出发提出假说。',
-        'exercise-note',
-      ),
-    );
+  const desc = forkedFrom
+    ? phenomenon
+    : '1845 年前后，天王星实测位置较已知七大行星引力计算偏离约 133 角秒。从下方调取历史观测或直接提问，检验不同解释并定位偏差来源。';
+  card.append(head, el('p', desc, 'ns-brief-desc'));
+  if (!configured) {
+    card.append(el('p', '尚未连接推理服务，请先配置服务端密钥。', 'exercise-note'));
   }
   return card;
 }

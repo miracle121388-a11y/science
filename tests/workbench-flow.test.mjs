@@ -365,3 +365,59 @@ test('turn card renders supplied evidence, symbolic results and numerical contro
     globalThis.document = prevDoc;
   }
 });
+
+test('Neptune observation archives and virtual telescope simulator return deterministic grounded outcomes', async () => {
+  const {NEPTUNE_OBSERVATION_ARCHIVES, simulateTelescopeObservation} = await import(
+    '../public/neptune-grounding.js'
+  );
+  assert.equal(NEPTUNE_OBSERVATION_ARCHIVES.length, 3);
+  for (const item of NEPTUNE_OBSERVATION_ARCHIVES) {
+    assert.equal(item.kind, 'observation');
+    assert.ok(item.text.length > 40);
+    assert.ok(item.suggestedPrompt.length > 20);
+  }
+
+  const invalid = simulateTelescopeObservation({longitudeDeg: -5});
+  assert.equal(invalid.ok, false);
+
+  const miss = simulateTelescopeObservation({longitudeDeg: 280, toleranceDeg: 1.0, useStarChart: true});
+  assert.equal(miss.ok, true);
+  assert.equal(miss.outcome, 'empty_sky');
+  assert.equal(miss.observationItem.kind, 'observation');
+
+  const noChart = simulateTelescopeObservation({longitudeDeg: 326.5, toleranceDeg: 1.0, useStarChart: false});
+  assert.equal(noChart.ok, true);
+  assert.equal(noChart.outcome, 'missed_no_chart');
+  assert.match(noChart.reportText, /漏检/);
+
+  const hit = simulateTelescopeObservation({longitudeDeg: 326.0, toleranceDeg: 1.0, useStarChart: true});
+  assert.equal(hit.ok, true);
+  assert.equal(hit.outcome, 'hit');
+  assert.equal(hit.deltaDeg, 0.87);
+  assert.match(hit.reportText, /326°52′/);
+  assert.match(hit.reportText, /2\.5″/);
+  assert.equal(hit.observationItem.id, 'obs_berlin_1846_hit');
+
+  const prevDoc = globalThis.document;
+  globalThis.document = createMiniDom();
+  try {
+    const host = globalThis.document.createElement('section');
+    const staged = [];
+    renderEvidenceChoices(host, {
+      neptuneLab: true,
+      usePrompt: () => {},
+      onStageObservation: (item, prompt) => staged.push({item, prompt}),
+    });
+    const tabs = host.findAll((el) => el.getAttribute('role') === 'tab');
+    assert.equal(tabs.length, 3);
+    const triggers = host.findAll((el) => el.className === 'discovery-capsule-trigger');
+    assert.equal(triggers.length, 8);
+    const loadBtn = host.findAll((el) => el.className === 'lab-action-btn')[0];
+    assert.ok(loadBtn);
+    loadBtn.onclick();
+    assert.equal(staged.length, 1);
+    assert.equal(staged[0].item.id, 'obs_three_observatories');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

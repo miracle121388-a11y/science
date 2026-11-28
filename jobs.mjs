@@ -52,14 +52,20 @@ export async function jobRoute(request, env, ctx, execute) {
         }),
         env,
       );
-      const data = await res.json();
+      const text = await res.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {}
       await write({
         ...record,
-        status: res.ok ? 'done' : 'failed',
-        ...(res.ok ? {data} : {error: data.error}),
+        status: res.ok && data ? 'done' : 'failed',
+        ...(res.ok && data
+          ? {data}
+          : {error: data?.error || `推演请求失败（HTTP ${res.status}），请重试。`}),
       });
     } catch (e) {
-      await write({...record, status: 'failed', error: e.message});
+      await write({...record, status: 'failed', error: e.message || '后台任务执行失败'});
     }
   };
   ctx.waitUntil(process());

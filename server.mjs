@@ -49,6 +49,35 @@ export function contentTypeFor(name) {
 }
 import {vendors} from './vendors.mjs';
 const vendorFiles = await vendors();
+export function isAllowedOrigin(origin, headers, listenPort = port, appUrl = process.env.APP_URL) {
+  if (!origin) return true;
+  let originUrl;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+  const localOrigins = new Set([
+    `http://localhost:${listenPort}`,
+    `http://127.0.0.1:${listenPort}`,
+    `https://localhost:${listenPort}`,
+    `https://127.0.0.1:${listenPort}`,
+  ]);
+  if (localOrigins.has(originUrl.origin)) return true;
+  if (appUrl) {
+    try {
+      if (new URL(appUrl).origin === originUrl.origin) return true;
+    } catch {}
+  }
+  const hostCandidates = [
+    ...(headers.get('x-forwarded-host') || '').split(','),
+    ...(headers.get('host') || '').split(','),
+  ]
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (hostCandidates.includes(originUrl.host.toLowerCase())) return true;
+  return false;
+}
 export function createAppServer() {
   return http.createServer(async (req, res) => {
     try {
@@ -59,12 +88,20 @@ export function createAppServer() {
           if (typeof v === 'string') headers.set(k, v);
         }
         const origin = headers.get('origin');
-        if (origin && !['http://localhost:' + port, 'http://127.0.0.1:' + port].includes(origin)) {
-          res.writeHead(403);
-          res.end();
+        if (!isAllowedOrigin(origin, headers, port)) {
+          res.writeHead(403, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(JSON.stringify({error: '来源校验失败'}));
           return;
         }
-        const w = new Request((origin || u.origin) + u.pathname, {
+        const forwardedProto = (headers.get('x-forwarded-proto') || '').split(',')[0].trim() || 'http';
+        const forwardedHost = (headers.get('x-forwarded-host') || headers.get('host') || '')
+          .split(',')[0]
+          .trim();
+        const reqOrigin = origin || (forwardedHost ? `${forwardedProto}://${forwardedHost}` : u.origin);
+        const w = new Request(reqOrigin + u.pathname + u.search, {
           method: req.method,
           headers,
           ...(['POST', 'PUT'].includes(req.method) ? {body: req, duplex: 'half'} : {}),

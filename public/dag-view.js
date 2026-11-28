@@ -238,6 +238,32 @@ function fallbackEngine() {
       ty: padTop + (availH - ch * scale) / 2 - minY * scale,
     };
   };
+  const clampCamera = (cam, envelopes, vw, vh, padding = {}) => {
+    const scale = Number(cam?.scale) || 1;
+    const rawTx = Number(cam?.tx) || 0;
+    const rawTy = Number(cam?.ty) || 0;
+    const pop = (envelopes || []).filter(Boolean);
+    if (!pop.length) return {scale, tx: rawTx, ty: rawTy};
+    const padLeft = padding.left ?? 18;
+    const padRight = padding.right ?? 18;
+    const padTop = padding.top ?? 42;
+    const padBottom = padding.bottom ?? 40;
+    const w = Math.max(120, Number(vw) || 640);
+    const h = Math.max(100, Number(vh) || 360);
+    const minX = Math.min(...pop.map((e) => e.x));
+    const maxX = Math.max(...pop.map((e) => e.x + e.width));
+    const minY = Math.min(...pop.map((e) => e.y));
+    const maxY = Math.max(...pop.map((e) => e.y + e.height));
+    const txL = padLeft - minX * scale;
+    const txR = w - padRight - maxX * scale;
+    const tyT = padTop - minY * scale;
+    const tyB = h - padBottom - maxY * scale;
+    return {
+      scale,
+      tx: Number(clamp(rawTx, Math.min(txL, txR), Math.max(txL, txR)).toFixed(1)),
+      ty: Number(clamp(rawTy, Math.min(tyT, tyB), Math.max(tyT, tyB)).toFixed(1)),
+    };
+  };
   const shouldHideLabels = (fontSize, scale, threshold = 6.8) =>
     (Number(fontSize) || 11) * (Number(scale) || 1) < threshold;
   const projectStageHeaders = (envelopes, cam, vw) => {
@@ -270,6 +296,7 @@ function fallbackEngine() {
     resolveLabelPlacement,
     computeZoneEnvelopes,
     computeFitTransform,
+    clampCamera,
     shouldHideLabels,
     projectStageHeaders,
     createLiveRelaxer: null,
@@ -762,13 +789,24 @@ export function mountGraph(host, graph, opts = {}) {
       routedEdges: routed,
     });
 
-    // Compute stage envelopes and auto-fit camera (min-zoom floor = fitCamera.scale)
+    // Compute stage envelopes and auto-fit camera (min-zoom floor = fitCamera.scale, strict pan bounds)
     latestEnvelopes = engine.computeZoneEnvelopes(items, worldPositions, placements);
     fitCamera = engine.computeFitTransform(latestEnvelopes, width, height);
     if (!hasCustomCamera || camera.scale < fitCamera.scale - 0.0005) {
       camera = {...fitCamera};
       hasCustomCamera = false;
       activeStageLane = null;
+    } else if (engine.clampCamera) {
+      camera = engine.clampCamera(camera, latestEnvelopes, width, height);
+      if (
+        Math.abs(camera.scale - fitCamera.scale) < 0.001 &&
+        Math.abs(camera.tx - fitCamera.tx) < 0.5 &&
+        Math.abs(camera.ty - fitCamera.ty) < 0.5
+      ) {
+        camera = {...fitCamera};
+        hasCustomCamera = false;
+        activeStageLane = null;
+      }
     }
 
     viewport.setAttribute(
@@ -1095,9 +1133,14 @@ export function mountGraph(host, graph, opts = {}) {
     }
     if (Math.abs(nextScale - prevScale) < 0.0005) return;
     const ratio = nextScale / prevScale;
-    camera.tx = pivotX - (pivotX - camera.tx) * ratio;
-    camera.ty = pivotY - (pivotY - camera.ty) * ratio;
-    camera.scale = nextScale;
+    const nextCam = {
+      scale: nextScale,
+      tx: pivotX - (pivotX - camera.tx) * ratio,
+      ty: pivotY - (pivotY - camera.ty) * ratio,
+    };
+    camera = engine.clampCamera
+      ? engine.clampCamera(nextCam, latestEnvelopes, width, height)
+      : nextCam;
     hasCustomCamera = true;
     activeStageLane = null;
     draw();
@@ -1125,11 +1168,14 @@ export function mountGraph(host, graph, opts = {}) {
     const clampedScale = clamp(target.scale, fitCamera.scale, maxScale);
     const cx = env.x + env.width / 2;
     const cy = env.y + env.height / 2;
-    camera = {
+    const nextCam = {
       scale: clampedScale,
       tx: width / 2 - cx * clampedScale,
       ty: (height + 16) / 2 - cy * clampedScale,
     };
+    camera = engine.clampCamera
+      ? engine.clampCamera(nextCam, latestEnvelopes, width, height)
+      : nextCam;
     hasCustomCamera = true;
     activeStageLane = lane;
     draw();
@@ -1232,8 +1278,22 @@ export function mountGraph(host, graph, opts = {}) {
       });
       hasCustomPositions = true;
     } else {
-      camera.tx = drag.startCam.tx + dx;
-      camera.ty = drag.startCam.ty + dy;
+      const rawTx = drag.startCam.tx + dx;
+      const rawTy = drag.startCam.ty + dy;
+      const clamped = engine.clampCamera
+        ? engine.clampCamera({scale: camera.scale, tx: rawTx, ty: rawTy}, latestEnvelopes, width, height)
+        : {scale: camera.scale, tx: rawTx, ty: rawTy};
+      // Re-anchor drag origin if hitting a boundary so reversing direction responds immediately
+      if (Math.abs(clamped.tx - rawTx) > 0.2) {
+        drag.startCam.tx = clamped.tx;
+        drag.x = e.clientX;
+      }
+      if (Math.abs(clamped.ty - rawTy) > 0.2) {
+        drag.startCam.ty = clamped.ty;
+        drag.y = e.clientY;
+      }
+      camera.tx = clamped.tx;
+      camera.ty = clamped.ty;
       hasCustomCamera = true;
     }
     if (!frame) {
@@ -1266,6 +1326,9 @@ export function mountGraph(host, graph, opts = {}) {
       if (e.key === 'ArrowRight') camera.tx += 28;
       if (e.key === 'ArrowUp') camera.ty -= 28;
       if (e.key === 'ArrowDown') camera.ty += 28;
+      if (engine.clampCamera) {
+        camera = engine.clampCamera(camera, latestEnvelopes, width, height);
+      }
       hasCustomCamera = true;
       draw();
       changed();
@@ -1303,8 +1366,14 @@ export function mountGraph(host, graph, opts = {}) {
         const sp = worldToScreen(wp.x, wp.y);
         const pad = 54;
         if (sp.x < pad || sp.x > width - pad || sp.y < pad || sp.y > height - pad) {
-          camera.tx += width / 2 - sp.x;
-          camera.ty += height / 2 - sp.y;
+          const nextCam = {
+            scale: camera.scale,
+            tx: camera.tx + width / 2 - sp.x,
+            ty: camera.ty + height / 2 - sp.y,
+          };
+          camera = engine.clampCamera
+            ? engine.clampCamera(nextCam, latestEnvelopes, width, height)
+            : nextCam;
           hasCustomCamera = true;
         }
       }

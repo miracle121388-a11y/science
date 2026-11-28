@@ -1,9 +1,9 @@
 :root {
-  --paper: #f7f7f3;
-  --ink: #242722;
-  --teal: #076c62;
-  --rule: #ddded5;
-  --soft: #f5f5f0;
+  --paper: #f8faf9;
+  --ink: #17221d;
+  --teal: #0e5244;
+  --rule: #e4e9e6;
+  --soft: #f2f6f4;
   color: var(--ink);
   background: var(--paper);
 }
@@ -11,13 +11,13 @@ body {
   background: var(--paper);
 }
 .mast {
-  height: 62px;
-  padding: 0 clamp(16px, 3.15vw, 64px);
+  height: 56px;
+  padding: 0 clamp(16px, 2.8vw, 48px);
   border-bottom: 1px solid var(--rule);
   display: flex;
   align-items: center;
-  gap: clamp(24px, 5.6vw, 100px);
-  background: #fcfcf8;
+  gap: clamp(24px, 5vw, 80px);
+  background: #ffffff;
 }
 .identity,
 .mast nav,
@@ -126,48 +126,64 @@ body {
 }
 .project-actions button,
 .compose-heading button {
-  gap: 7px;
-  font-size: 13px;
-  background: #fcfcf9;
-  border: 1px solid #cfd2c6;
-  padding: 7px 11px;
-  border-radius: 6px;
+  gap: 6px;
+  font-size: 12.5px;
+  background: #ffffff;
+  border: 1px solid #d7dfda;
+  padding: 6px 11px;
+  border-radius: 7px;
+  color: #32443c;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .project-actions i {
-  --icon: 15px;
+  --icon: 14px;
 }
 #fileCount {
   font:
-    12px ui-monospace,
+    11.5px 'IBM Plex Mono', ui-monospace,
     monospace;
-  color: #626d62;
+  color: #5b6e65;
 }
 .compose-zone {
-  background: #fdfdfb;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 11px 14px;
-  margin-top: 14px;
+  background: #ffffff;
+  border: 1px solid #d5ded9;
+  border-radius: 12px;
+  padding: 10px 14px 11px;
+  margin-top: 12px;
+  box-shadow: 0 2px 10px rgba(15, 42, 33, 0.04);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.compose-zone:focus-within {
+  border-color: #79a697;
+  box-shadow:
+    0 0 0 3px rgba(14, 82, 68, 0.08),
+    0 4px 16px rgba(15, 42, 33, 0.06);
 }
 .compose-heading {
   justify-content: space-between;
   margin-bottom: 4px;
 }
 .compose-heading span {
-  color: #28564b;
-  font-size: 13px;
+  color: #4f635a;
+  font-size: 11.5px;
   font-weight: 600;
-  gap: 7px;
+  letter-spacing: 0.02em;
+  gap: 5px;
 }
 .compose-heading button {
   background: transparent;
   border: 0;
-  font-size: 12px;
-  padding: 3px 0;
-  color: #657061;
+  font-size: 11.5px;
+  padding: 2px 4px;
+  color: #5d7067;
+  border-radius: 5px;
+}
+.compose-heading button:hover {
+  background: #f1f5f3;
+  color: #0e5244;
 }
 .compose-heading i {
-  --icon: 15px;
+  --icon: 13px;
 }
 #composer {
   box-shadow: none;
@@ -224,11 +240,11 @@ body {
   display: none;
   position: fixed;
   z-index: 21;
-  background: #fbfbf8;
-  box-shadow: 0 10px 65px #2d332328;
+  background: #f8faf9;
+  box-shadow: 0 12px 48px rgba(15, 34, 26, 0.14);
   inset: 0 auto 0 0;
-  width: min(340px, 88vw);
-  padding: 18px;
+  width: min(320px, 88vw);
+  padding: 16px;
   overflow: auto;
   height: 100dvh;
   border-right: 1px solid var(--rule);

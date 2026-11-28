@@ -20,11 +20,31 @@ export function focusGraphNode(id, notify = true) {
   $('#graphSpace').scrollIntoView({block: 'nearest'});
   view?.focusNode(id, notify);
 }
+const WIDTH_STORAGE_KEY = 'xiangli.knowledgeWidth';
+const COLLAPSED_STORAGE_KEY = 'xiangli.knowledgeCollapsed';
+const DEFAULT_KNOWLEDGE_WIDTH = 55;
+const MIN_KNOWLEDGE_WIDTH = 28;
+const MAX_KNOWLEDGE_WIDTH = 68;
+
+let syncKnowledgeCollapsed = null;
+
+export function ensureKnowledgeOpen() {
+  if (document.body.classList.contains('knowledge-collapsed')) {
+    syncKnowledgeCollapsed?.(false);
+  }
+}
+
+function scheduleResize() {
+  requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+}
+
 export function graphEditor(apply) {
   $('#graphTools').onclick = () => editGraph(activeGraph, apply);
+
+  // Horizontal splitter inside the right knowledge pane (Symbolic KB / Knowledge Network)
   const split = $('#knowledgeSplit');
   const pane = split.parentElement;
-  function resize(value) {
+  function resizeTop(value) {
     const ratio = Math.round(Math.min(65, Math.max(25, value)));
     pane.style.setProperty('--knowledge-top', ratio + '%');
     split.setAttribute('aria-valuenow', ratio);
@@ -35,16 +55,116 @@ export function graphEditor(apply) {
   split.onpointermove = (event) => {
     if (!split.hasPointerCapture(event.pointerId)) return;
     const rect = pane.getBoundingClientRect();
-    resize((event.clientY - rect.top) / rect.height * 100);
+    resizeTop(((event.clientY - rect.top) / rect.height) * 100);
   };
-  split.ondblclick = () => resize(41);
+  split.ondblclick = () => resizeTop(41);
   split.onkeydown = (event) => {
     const current = Number(split.getAttribute('aria-valuenow'));
     const sizes = {ArrowUp: current - 3, ArrowDown: current + 3, Home: 41};
     if (!(event.key in sizes)) return;
     event.preventDefault();
-    resize(sizes[event.key]);
+    resizeTop(sizes[event.key]);
   };
+
+  // Vertical splitter + collapse toggle for the right knowledge sidebar (Codex / Antigravity style)
+  const studio = document.querySelector('.studio');
+  const studioSplit = $('#studioSplit');
+  const toggleBtn = $('#toggleKnowledge');
+  let rafPending = false;
+
+  function applyKnowledgeWidth(value, save = true) {
+    if (!studio || !studioSplit) return;
+    const rect = studio.getBoundingClientRect();
+    let maxPct = MAX_KNOWLEDGE_WIDTH;
+    let minPct = MIN_KNOWLEDGE_WIDTH;
+    if (rect.width > 700) {
+      minPct = Math.max(MIN_KNOWLEDGE_WIDTH, (300 / rect.width) * 100);
+      maxPct = Math.min(MAX_KNOWLEDGE_WIDTH, ((rect.width - 340) / rect.width) * 100);
+      if (maxPct < minPct) maxPct = minPct;
+    }
+    const pct = Math.round(Math.min(maxPct, Math.max(minPct, value)) * 10) / 10;
+    studio.style.setProperty('--knowledge-width', pct + '%');
+    studioSplit.setAttribute('aria-valuenow', String(Math.round(pct)));
+    if (save) {
+      try {
+        localStorage.setItem(WIDTH_STORAGE_KEY, String(pct));
+      } catch {}
+    }
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        window.dispatchEvent(new Event('resize'));
+      });
+    }
+  }
+
+  function setCollapsed(collapsed, save = true) {
+    document.body.classList.toggle('knowledge-collapsed', collapsed);
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+      toggleBtn.setAttribute('aria-pressed', String(!collapsed));
+      toggleBtn.setAttribute('aria-label', collapsed ? '展开右侧知识栏' : '隐藏右侧知识栏');
+      toggleBtn.title = collapsed ? '展开右侧知识栏' : '隐藏右侧知识栏';
+    }
+    if (save) {
+      try {
+        localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+      } catch {}
+    }
+    if (!collapsed) scheduleResize();
+  }
+  syncKnowledgeCollapsed = setCollapsed;
+
+  try {
+    const savedWidth = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
+    if (Number.isFinite(savedWidth) && savedWidth >= MIN_KNOWLEDGE_WIDTH && savedWidth <= MAX_KNOWLEDGE_WIDTH) {
+      applyKnowledgeWidth(savedWidth, false);
+    }
+    setCollapsed(localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1', false);
+  } catch {
+    setCollapsed(false, false);
+  }
+
+  if (toggleBtn) {
+    toggleBtn.onclick = () => {
+      setCollapsed(!document.body.classList.contains('knowledge-collapsed'));
+    };
+  }
+
+  if (studioSplit && studio) {
+    studioSplit.onpointerdown = (event) => {
+      if (event.button !== 0) return;
+      studioSplit.setPointerCapture(event.pointerId);
+      document.body.classList.add('is-resizing-studio');
+    };
+    studioSplit.onpointermove = (event) => {
+      if (!studioSplit.hasPointerCapture(event.pointerId)) return;
+      const rect = studio.getBoundingClientRect();
+      if (!rect.width) return;
+      applyKnowledgeWidth(((rect.right - event.clientX) / rect.width) * 100);
+    };
+    const endResize = (event) => {
+      if (studioSplit.hasPointerCapture(event.pointerId)) {
+        studioSplit.releasePointerCapture(event.pointerId);
+      }
+      document.body.classList.remove('is-resizing-studio');
+    };
+    studioSplit.onpointerup = endResize;
+    studioSplit.onpointercancel = endResize;
+    studioSplit.ondblclick = () => applyKnowledgeWidth(DEFAULT_KNOWLEDGE_WIDTH);
+    studioSplit.onkeydown = (event) => {
+      const current = Number(studioSplit.getAttribute('aria-valuenow')) || DEFAULT_KNOWLEDGE_WIDTH;
+      const next = {
+        ArrowLeft: current + 3,
+        ArrowRight: current - 3,
+        Home: DEFAULT_KNOWLEDGE_WIDTH,
+      };
+      if (!(event.key in next)) return;
+      event.preventDefault();
+      applyKnowledgeWidth(next[event.key]);
+    };
+  }
 }
 function inspect(node) {
   const d = dialog(node.label);

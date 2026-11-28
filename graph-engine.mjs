@@ -814,6 +814,49 @@ export function computeFitTransform(envelopes, viewportW, viewportH, padding = {
 }
 
 /**
+ * Clamps camera translation (tx, ty) so the graph can never be panned past its
+ * leftmost, rightmost, topmost, or bottommost content edges inside the viewport.
+ */
+export function clampCamera(camera, envelopes, viewportW, viewportH, padding = {}) {
+  const scale = Number(camera?.scale) || 1;
+  const rawTx = Number(camera?.tx) || 0;
+  const rawTy = Number(camera?.ty) || 0;
+  const populated = (envelopes || []).filter(Boolean);
+  if (!populated.length) {
+    return {scale, tx: rawTx, ty: rawTy};
+  }
+
+  const padLeft = padding.left ?? 18;
+  const padRight = padding.right ?? 18;
+  const padTop = padding.top ?? 42;
+  const padBottom = padding.bottom ?? 40;
+
+  const vw = Math.max(120, Number(viewportW) || 640);
+  const vh = Math.max(100, Number(viewportH) || 360);
+
+  const minX = Math.min(...populated.map((e) => e.x));
+  const maxX = Math.max(...populated.map((e) => e.x + e.width));
+  const minY = Math.min(...populated.map((e) => e.y));
+  const maxY = Math.max(...populated.map((e) => e.y + e.height));
+
+  const txAtLeft = padLeft - minX * scale;
+  const txAtRight = vw - padRight - maxX * scale;
+  const minTx = Math.min(txAtLeft, txAtRight);
+  const maxTx = Math.max(txAtLeft, txAtRight);
+
+  const tyAtTop = padTop - minY * scale;
+  const tyAtBottom = vh - padBottom - maxY * scale;
+  const minTy = Math.min(tyAtTop, tyAtBottom);
+  const maxTy = Math.max(tyAtTop, tyAtBottom);
+
+  return {
+    scale,
+    tx: Number(clamp(rawTx, minTx, maxTx).toFixed(1)),
+    ty: Number(clamp(rawTy, minTy, maxTy).toFixed(1)),
+  };
+}
+
+/**
  * Semantic zoom helper: hides node labels cleanly when rendered font size
  * drops below legibility threshold (e.g. dense overview or narrow pane).
  */
@@ -916,6 +959,7 @@ const api = {
   resolveLabelPlacement,
   computeZoneEnvelopes,
   computeFitTransform,
+  clampCamera,
   shouldHideLabels,
   projectStageHeaders,
   createLiveRelaxer,

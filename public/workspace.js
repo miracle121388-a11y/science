@@ -1,8 +1,22 @@
 import {button, dialog, el, notify} from './ui.js';
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function response(r) {
-  const d = await r.json();
-  if (!r.ok) throw Error(d.error || '服务请求失败');
+  const text = await r.text();
+  let d = null;
+  try {
+    d = text ? JSON.parse(text) : null;
+  } catch {}
+  if (!r.ok) {
+    throw Error(
+      d?.error ||
+        (r.status === 403
+          ? '请求来源校验未通过，请刷新页面后重试。'
+          : `服务请求失败（HTTP ${r.status}），请稍后重试。`),
+    );
+  }
+  if (!d || typeof d !== 'object') {
+    throw Error('服务返回了非预期响应，请稍后重试。');
+  }
   return d;
 }
 export async function job(id, body) {
