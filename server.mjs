@@ -1,5 +1,7 @@
 import http from 'node:http';
+import {existsSync, readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {api} from './api.mjs';
@@ -8,6 +10,25 @@ try {
   process.loadEnvFile(path.join(root, '.env.local'));
 } catch (e) {
   if (e.code !== 'ENOENT') throw e;
+}
+if (!process.env.DEEPSEEK_API_KEY) {
+  const llmEnvPath = path.join(os.homedir(), '.llmenv');
+  if (existsSync(llmEnvPath)) {
+    for (const rawLine of readFileSync(llmEnvPath, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const body = line.replace(/^export\s+/, '');
+      const eq = body.indexOf('=');
+      if (eq <= 0) continue;
+      const key = body.slice(0, eq).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || process.env[key]) continue;
+      let val = body.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      process.env[key] = val;
+    }
+  }
 }
 const port = Number(process.env.PORT || 8765);
 export const mime = {
@@ -19,11 +40,17 @@ export const mime = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain',
+  '.wasm': 'application/wasm',
 };
+export function contentTypeFor(name) {
+  const ext = path.extname(name);
+  const contentType = mime[ext] || 'application/octet-stream';
+  return ext === '.wasm' ? contentType : contentType + '; charset=utf-8';
+}
 import {vendors} from './vendors.mjs';
 const vendorFiles = await vendors();
-http
-  .createServer(async (req, res) => {
+export function createAppServer() {
+  return http.createServer(async (req, res) => {
     try {
       const u = new URL(req.url, 'http://127.0.0.1:' + port);
       if (u.pathname.startsWith('/api/')) {
@@ -55,8 +82,7 @@ http
       if (!/^\/[A-Za-z0-9_.-]+$/.test(name) || name.endsWith('.test.mjs')) throw Error('missing');
       const data = vendorFiles[name] || (await readFile(path.join(root, 'public' + name)));
       res.writeHead(200, {
-        'Content-Type':
-          (mime[path.extname(name)] || 'application/octet-stream') + '; charset=utf-8',
+        'Content-Type': contentTypeFor(name),
         'Cache-Control': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
       });
@@ -65,5 +91,8 @@ http
       res.writeHead(404);
       res.end('Not found');
     }
-  })
-  .listen(port, '127.0.0.1', () => console.log('象理 http://127.0.0.1:' + port));
+  });
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  createAppServer().listen(port, '127.0.0.1', () => console.log('象理 http://127.0.0.1:' + port));
+}

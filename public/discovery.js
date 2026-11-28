@@ -4,7 +4,7 @@ import {graphFromResult} from './graph-core.js';
 // Historical source states remain immutable. A personal branch stores only new states.
 export function statesOf(session, referenceStates = []) {
   if (!session) return [];
-  return [...(session.reference === 'pluto' ? referenceStates : []), ...(session.states || [])];
+  return [...(session.reference ? referenceStates : []), ...(session.states || [])];
 }
 export function currentState(session, referenceStates = []) {
   const states = statesOf(session, referenceStates);
@@ -543,7 +543,15 @@ export function readArchive(data, validateGraph) {
     const nodes = new Set(s.graph.nodes.map((n) => n.id));
     if (
       !Array.isArray(s.predicates) ||
-      s.predicates.some((p) => !p || !nodes.has(p.nodeId) || typeof p.code !== 'string')
+      s.predicates.some(
+        (p) =>
+          !p ||
+          !nodes.has(p.nodeId) ||
+          typeof p.code !== 'string' ||
+          (p.nodeIds !== undefined &&
+            (!Array.isArray(p.nodeIds) || !p.nodeIds.includes(p.nodeId) ||
+              p.nodeIds.some((id) => !nodes.has(id)))),
+      )
     )
       throw Error('逻辑谓词与图节点的关联无效。');
   }

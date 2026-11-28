@@ -1,3 +1,5 @@
+import {verifySymbolicState, runPrologQuery} from './prolog-engine.js';
+
 const views = new WeakMap();
 const list = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 function el(tag, cls, text) {
@@ -23,7 +25,7 @@ function loadStyle() {
 }
 function stateCode(s, index) {
   const id = String(s.id ?? '');
-  if (/^s\d+(?:[-.][a-z\d]+)*$/i.test(id)) return id.toUpperCase();
+  if (/^[sn]\d+(?:[-.][a-z\d]+)*$/i.test(id)) return id.toUpperCase();
   return 'S' + index;
 }
 function hierarchy(states) {
@@ -125,7 +127,7 @@ function treePositions(tree, states) {
   return {positions, slots: Math.max(1, slots), comparisons};
 }
 
-function renderBranchTree(panel, states, tree, selected, choose, memory, showGraph, walk) {
+function renderBranchTree(panel, states, tree, selected, choose, memory, showGraph, walk, compact) {
   const {positions, slots, comparisons} = treePositions(tree, states);
   const current = states[selected];
   const active = new Set([selected]);
@@ -133,13 +135,12 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     if (tree.parents[i] >= 0) active.add(tree.parents[i]);
     comparisons[i].forEach((j) => active.add(j));
   }
-  const layout = el('div', 'cb-tree-layout'),
+  const layout = el('div', compact ? 'cb-tree-layout cb-tree-compact' : 'cb-tree-layout'),
     chart = el('div', 'cb-tree-chart'),
     frame = el('div', 'cb-tree-frame'),
-    canvas = el('div', 'cb-tree-canvas'),
-    side = el('aside', 'cb-tree-insight');
+    canvas = el('div', 'cb-tree-canvas');
   const hasScores = states.some((s) => Number.isFinite(s.q));
-  const rowHeight = hasScores ? 94 : 84;
+  const rowHeight = compact ? 57 : hasScores ? 94 : 84;
   const levels = Math.max(...[...positions.values()].map((p) => p.depth)) + 1;
   const height = levels * rowHeight + 10;
   const y = (i) => 30 + positions.get(i).depth * rowHeight;
@@ -149,7 +150,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-hidden', 'true');
   canvas.style.height = height + 'px';
-  canvas.style.minWidth = Math.max(268, (slots + 0.35) * 118) + 'px';
+  canvas.style.minWidth = Math.max(250, (slots + 0.35) * (compact ? 59 : 118)) + 'px';
   for (let d = 0; d < levels; d++) {
     const guide = el('div', 'cb-depth', 'D' + d);
     guide.style.top = 30 + d * rowHeight + 'px';
@@ -175,6 +176,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
           ? 'cb-active-edge'
           : 'cb-other-edge',
     );
+    if (states[to].sourceStatus === 'pruned') path.dataset.pruned = 'true';
     path.setAttribute('vector-effect', 'non-scaling-stroke');
     path.dataset.from = states[from].id;
     path.dataset.to = states[to].id;
@@ -203,6 +205,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     if (walk.includes(String(s.id))) b.dataset.guide = 'true';
     if (tree.parents[i] < 0) b.dataset.root = 'true';
     if (s.sourceStatus === 'discovered') b.dataset.discovery = 'true';
+    if (s.sourceStatus === 'pruned') b.dataset.pruned = 'true';
     if (active.has(i)) b.dataset.path = 'true';
     if (i === selected) b.setAttribute('aria-current', 'step');
     b.disabled = !choose;
@@ -218,8 +221,9 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     b.setAttribute('aria-label', b.title);
     b.style.left = x(i) / 10 + '%';
     b.style.top = y(i) + 'px';
-    b.append(el('span', 'cb-state-dot', code), el('span', 'cb-state-caption', caption));
-    if (Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', 'Q ' + s.q.toFixed(2)));
+    b.append(el('span', 'cb-state-dot', code));
+    if (!compact) b.append(el('span', 'cb-state-caption', caption));
+    if (Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', (compact ? '' : 'Q ') + s.q.toFixed(2)));
     canvas.append(b);
     buttons.set(i, b);
   }
@@ -229,33 +233,51 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
   if (comparisons.some((c) => c.length)) legend.append(el('span', 'cb-key-merge', '对照来源'));
   frame.setAttribute('aria-label', '推演状态和分支');
   frame.append(canvas);
-  chart.append(frame, legend);
-  layout.append(chart, side);
-  panel.append(layout);
-  const code = stateCode(current, selected);
-  side.append(
-    el('div', 'cb-tree-kicker', '当前状态 · ' + code),
-    el('h3', 'cb-tree-title', current.title || code),
-  );
-  if (current.compared?.length)
-    side.append(el('p', 'cb-tree-origin', '对照来源：' + current.compared.join('、')));
-  else if (tree.parents[selected] >= 0)
-    side.append(
-      el(
-        'p',
-        'cb-tree-origin',
-        '来自上一步：' + stateCode(states[tree.parents[selected]], tree.parents[selected]),
-      ),
+  chart.append(frame);
+  if (!compact) chart.append(legend);
+  else {
+    const strip = el('div', 'cb-tree-inspection');
+    const state = el('div', 'cb-tree-identity');
+    const headline = current.shortTitle || current.title;
+    state.append(
+      el('div', 'cb-tree-meta', [stateCode(current, selected), current.year, current.status].filter(Boolean).join(' · ')),
+      el('div', 'cb-tree-headline', headline),
     );
-  const desc = (current.assessment || current.diagnosis || '').split('\n')[0];
-  if (desc) side.append(el('p', 'cb-tree-summary', desc));
-  if (Number.isFinite(current.q))
-    side.append(el('p', 'cb-tree-origin', '原案例搜索评分 Q = ' + current.q.toFixed(2)));
-  if (showGraph) side.append(action('查看这一步的知识图', showGraph, 'cb-inspect-state'));
+    state.title = current.title || '';
+    strip.append(state);
+    if (Number.isFinite(current.q)) strip.append(el('span', 'cb-state-q', 'Q ' + current.q.toFixed(2)));
+    chart.append(strip);
+  }
+  layout.append(chart);
+  panel.append(layout);
+  if (!compact) {
+    const side = el('aside', 'cb-tree-insight');
+    layout.append(side);
+    const code = stateCode(current, selected);
+    side.append(
+      el('div', 'cb-tree-kicker', '当前状态 · ' + code),
+      el('h3', 'cb-tree-title', current.title || code),
+    );
+    if (current.compared?.length)
+      side.append(el('p', 'cb-tree-origin', '对照来源：' + current.compared.join('、')));
+    else if (tree.parents[selected] >= 0)
+      side.append(
+        el(
+          'p',
+          'cb-tree-origin',
+          '来自上一步：' + stateCode(states[tree.parents[selected]], tree.parents[selected]),
+        ),
+      );
+    const desc = (current.assessment || current.diagnosis || '').split('\n')[0];
+    if (desc) side.append(el('p', 'cb-tree-summary', desc));
+    if (Number.isFinite(current.q))
+      side.append(el('p', 'cb-tree-origin', '原案例搜索评分 Q = ' + current.q.toFixed(2)));
+    if (showGraph) side.append(action('查看这一步的知识图', showGraph, 'cb-inspect-state'));
+  }
   frame.scrollLeft = memory.treeLeft || 0;
   frame.scrollTop = memory.treeTop || 0;
   const selectedButton = buttons.get(selected);
-  if (!memory.treeVisited || memory.focusTree) {
+  if (memory.treeSelection !== selected || memory.focusTree) {
     const left = selectedButton.offsetLeft,
       top = selectedButton.offsetTop;
     if (left < frame.scrollLeft + 48 || left > frame.scrollLeft + frame.clientWidth - 48)
@@ -264,7 +286,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
       frame.scrollTop = top - frame.clientHeight / 2;
     if (memory.focusTree) selectedButton.focus({preventScroll: true});
     memory.focusTree = false;
-    memory.treeVisited = true;
+    memory.treeSelection = selected;
   }
   frame.onscroll = () => {
     memory.treeLeft = frame.scrollLeft;
@@ -373,6 +395,282 @@ function sourceLink(url, title) {
   }
 }
 
+const PROLOG_QUERY_PRESETS = [
+  {
+    label: '检验冲突 integrity_conflict',
+    query: 'integrity_conflict(ConflictType, Detail).',
+  },
+  {
+    label: '查询解释路径',
+    query: '(explains_anomaly(Target, By) ; explained_phenomenon(Target, By)).',
+  },
+  {
+    label: '查询可观测预言',
+    query: 'testable_prediction(Body, Lon, Tol, Mag, Disk).',
+  },
+  {
+    label: '查询异常观测',
+    query: 'observed_anomaly(Target, Dev, Epoch, Why).',
+  },
+  {
+    label: '实证闭环验证',
+    query: 'empirically_verified(Body, Match).',
+  },
+];
+
+function summarizeVerification(res) {
+  if (!res) {
+    return {
+      tone: 'loading',
+      text: 'Scryer Prolog WASM · 正在加载推理核…',
+      proof: '',
+    };
+  }
+  if (!res.ok) {
+    return {
+      tone: 'error',
+      text: 'Scryer Prolog WASM · 语法或求值异常',
+      proof: res.error ? 'Error: ' + res.error : '',
+    };
+  }
+  if (res.conflicts.length > 0) {
+    const c = res.conflicts[0];
+    return {
+      tone: 'conflict',
+      text: `Scryer Prolog WASM · 检测到逻辑冲突 (${res.conflicts.length})`,
+      proof: `⊢ integrity_conflict(${c.conflictType}, ${c.detail})`,
+    };
+  }
+  if (res.verified.length > 0) {
+    const v = res.verified[0];
+    return {
+      tone: 'verified',
+      text: `Scryer Prolog WASM · 实证闭环已证 (${res.clauseCount} 子句)`,
+      proof: `⊢ empirically_verified(${v.body}, ${v.match})`,
+    };
+  }
+  if (res.predictions.length > 0) {
+    const p = res.predictions[0];
+    return {
+      tone: 'prediction',
+      text: `Scryer Prolog WASM · 可证伪预言已证 (${res.clauseCount} 子句)`,
+      proof: `⊢ testable_prediction(${p.body}, ${p.lon}, ${p.tol}, ${p.mag}, ${p.disk})`,
+    };
+  }
+  if (res.explanations.length > 0) {
+    const e = res.explanations[0];
+    return {
+      tone: 'explained',
+      text: `Scryer Prolog WASM · 解释路径已证 (${res.clauseCount} 子句)`,
+      proof: `⊢ explains_anomaly(${e.target}, ${e.by})`,
+    };
+  }
+  return {
+    tone: 'ok',
+    text: `Scryer Prolog WASM · 校验通过 (${res.clauseCount} 子句)`,
+    proof: '',
+  };
+}
+
+function renderPrologQueryOutput(host, result) {
+  host.replaceChildren();
+  if (!result) {
+    host.append(
+      el(
+        'div',
+        'cb-prolog-hint',
+        '选择上方快捷预设或输入任意 ISO Prolog 查询目标，由浏览器内 Scryer Prolog WASM 实时求值。',
+      ),
+    );
+    return;
+  }
+  if (result.loading) {
+    host.append(el('div', 'cb-prolog-res-status', '正在执行 Scryer Prolog WASM 推理…'));
+    return;
+  }
+  if (!result.ok) {
+    const errEl = el('div', 'cb-prolog-res-status', '查询异常：' + (result.error || '未知错误'));
+    errEl.dataset.status = 'error';
+    host.append(errEl);
+    return;
+  }
+  const timeText = Number.isFinite(result.elapsedMs) ? `${result.elapsedMs.toFixed(1)} ms` : '';
+  if (!result.solutions.length) {
+    const emptyEl = el(
+      'div',
+      'cb-prolog-res-status',
+      `false. · 当前符号库无匹配解${timeText ? ' (' + timeText + ')' : ''}`,
+    );
+    emptyEl.dataset.status = 'false';
+    host.append(emptyEl);
+    return;
+  }
+  const hasVars = result.solutions.some((sol) => Object.keys(sol).length > 0);
+  if (!hasVars) {
+    const trueEl = el(
+      'div',
+      'cb-prolog-res-status',
+      `true. · 命题已证${timeText ? ' (' + timeText + ')' : ''}`,
+    );
+    trueEl.dataset.status = 'true';
+    host.append(trueEl);
+    return;
+  }
+  const headerEl = el(
+    'div',
+    'cb-prolog-res-status',
+    `true · 求得 ${result.solutions.length} 组变量绑定${result.deterministic ? ' (确定性解)' : ''}${
+      timeText ? ' · ' + timeText : ''
+    }`,
+  );
+  headerEl.dataset.status = 'true';
+  const listEl = el('ol', 'cb-prolog-bindings');
+  for (const sol of result.solutions) {
+    const item = el('li', 'cb-prolog-binding-row');
+    for (const [varName, val] of Object.entries(sol)) {
+      const pair = el('span', 'cb-prolog-kv');
+      pair.append(
+        el('span', 'cb-prolog-var', varName),
+        el('span', 'cb-prolog-eq', '='),
+        el('code', 'cb-prolog-val', val),
+      );
+      item.append(pair);
+    }
+    listEl.append(item);
+  }
+  host.append(headerEl, listEl);
+}
+
+function mountPrologVerifier(container, all, stateLabel, memory) {
+  if (!all.length) return;
+  if (!memory.prologVerifyCache) memory.prologVerifyCache = new Map();
+  const stateSig = signature(all.map((p) => p.code));
+  const stateChanged = memory.prologStateSig !== stateSig;
+  if (stateChanged) {
+    memory.prologStateSig = stateSig;
+    if (!memory.prologDrawerOpen) memory.prologQueryResult = null;
+  }
+
+  const shell = el('div', 'cb-prolog-shell');
+  const bar = el('div', 'cb-prolog-bar');
+  const statusGroup = el('div', 'cb-prolog-status');
+  const dot = el('span', 'cb-prolog-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const badge = el('span', 'cb-prolog-badge');
+  const timing = el('span', 'cb-prolog-ms');
+  statusGroup.append(dot, badge, timing);
+
+  const actions = el('div', 'cb-prolog-actions');
+  const drawer = el('div', 'cb-prolog-drawer');
+  drawer.hidden = !memory.prologDrawerOpen;
+
+  const toggleBtn = action(
+    '?- 交互查询',
+    () => {
+      memory.prologDrawerOpen = !memory.prologDrawerOpen;
+      drawer.hidden = !memory.prologDrawerOpen;
+      toggleBtn.setAttribute('aria-expanded', String(memory.prologDrawerOpen));
+      if (memory.prologDrawerOpen) {
+        queryInput.focus();
+      }
+    },
+    'cb-prolog-toggle',
+  );
+  toggleBtn.setAttribute('aria-expanded', String(!!memory.prologDrawerOpen));
+  toggleBtn.title = `对状态 ${stateLabel} 执行实时 ISO Prolog 查询`;
+  actions.append(toggleBtn);
+  bar.append(statusGroup, actions);
+
+  const proofLine = el('div', 'cb-prolog-proof');
+  proofLine.hidden = true;
+
+  const presetsRow = el('div', 'cb-prolog-presets');
+  const outputHost = el('div', 'cb-prolog-results');
+
+  const form = el('form', 'cb-prolog-form');
+  const promptMark = el('span', 'cb-prolog-prompt', '?-');
+  promptMark.setAttribute('aria-hidden', 'true');
+  const queryInput = el('input', 'cb-prolog-input');
+  queryInput.type = 'text';
+  queryInput.spellcheck = false;
+  queryInput.autocomplete = 'off';
+  queryInput.placeholder = 'observed_anomaly(Target, Dev, Epoch, Why).';
+  queryInput.setAttribute('aria-label', 'ISO Prolog 查询语句');
+  queryInput.value = memory.prologQueryText || 'observed_anomaly(Target, Dev, Epoch, Why).';
+  const runBtn = el('button', 'cb-button cb-prolog-submit', '执行');
+  runBtn.type = 'submit';
+  form.append(promptMark, queryInput, runBtn);
+
+  let queryToken = 0;
+  async function executeInteractiveQuery(qText) {
+    const clean = String(qText || '').trim();
+    if (!clean) return;
+    memory.prologQueryText = clean;
+    queryInput.value = clean;
+    const token = ++queryToken;
+    runBtn.disabled = true;
+    renderPrologQueryOutput(outputHost, {loading: true});
+    const res = await runPrologQuery(all, clean);
+    if (token !== queryToken || !shell.isConnected) return;
+    runBtn.disabled = false;
+    memory.prologQueryResult = res;
+    renderPrologQueryOutput(outputHost, res);
+  }
+
+  for (const preset of PROLOG_QUERY_PRESETS) {
+    const pill = action(
+      preset.label,
+      () => {
+        executeInteractiveQuery(preset.query);
+      },
+      'cb-prolog-pill',
+    );
+    pill.title = '?- ' + preset.query;
+    presetsRow.append(pill);
+  }
+
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    executeInteractiveQuery(queryInput.value);
+  };
+
+  drawer.append(presetsRow, form, outputHost);
+  shell.append(bar, proofLine, drawer);
+  container.append(shell);
+
+  function applyVerificationUI(res) {
+    const info = summarizeVerification(res);
+    shell.dataset.tone = info.tone;
+    badge.textContent = info.text;
+    timing.textContent = res && Number.isFinite(res.elapsedMs) ? `${res.elapsedMs.toFixed(1)} ms` : '';
+    if (info.proof) {
+      proofLine.textContent = info.proof;
+      proofLine.hidden = false;
+    } else {
+      proofLine.textContent = '';
+      proofLine.hidden = true;
+    }
+  }
+
+  const cached = memory.prologVerifyCache.get(stateSig);
+  if (cached) {
+    applyVerificationUI(cached);
+  } else {
+    applyVerificationUI(null);
+    verifySymbolicState(all).then((res) => {
+      memory.prologVerifyCache.set(stateSig, res);
+      if (!shell.isConnected || memory.prologStateSig !== stateSig) return;
+      applyVerificationUI(res);
+    });
+  }
+
+  if (stateChanged && memory.prologDrawerOpen && memory.prologQueryText) {
+    executeInteractiveQuery(memory.prologQueryText);
+  } else {
+    renderPrologQueryOutput(outputHost, memory.prologQueryResult || null);
+  }
+}
+
 export function mountCasebook(host, options) {
   const {
     states = [],
@@ -382,6 +680,7 @@ export function mountCasebook(host, options) {
     sourceUrl,
     sourceTitle,
     isReference,
+    assessmentHost,
   } = options || {};
   const last = views.get(host);
   last?.teardown();
@@ -401,11 +700,12 @@ export function mountCasebook(host, options) {
   const key = String(states[0].id) + '|' + (sourceUrl || '') + '|' + String(states[0].title || '');
   const memory = options.memory || (last?.key === key ? last.memory : {});
   if (!('panel' in memory))
-    Object.assign(memory, {panel: 'history', filter: 'all', changes: false});
+    Object.assign(memory, {panel: assessmentHost && current.predicates?.length ? 'logic' : 'history', filter: 'all', changes: false});
   const wrapper = el('section', 'casebook'),
     bar = el('div', 'cb-bar'),
     detail = el('div', 'cb-detail');
   wrapper.setAttribute('aria-label', '研究推演历程');
+  wrapper.classList.toggle('cb-embedded', !!assessmentHost);
   const panelId = 'cb-' + crypto.randomUUID();
   detail.id = panelId;
   detail.hidden = true;
@@ -416,16 +716,21 @@ export function mountCasebook(host, options) {
     const b = action(
       label,
       () => {
+        if (assessmentHost && memory.panel === type) return;
         memory.panel = memory.panel === type ? null : type;
         render();
       },
       cls,
     );
     b.setAttribute('aria-controls', panelId);
+    if (assessmentHost) {
+      b.setAttribute('role', 'tab');
+      b.id = panelId + '-' + type;
+    }
     modes.set(type, b);
     return b;
   }
-  const timeline = modeButton('history', '推演树', 'cb-tree-toggle');
+  const timeline = modeButton('history', assessmentHost ? '状态搜索树' : '推演树', 'cb-tree-toggle');
   const nav = el('div', 'cb-version-nav');
   const prev = action(
     '‹',
@@ -479,18 +784,50 @@ export function mountCasebook(host, options) {
   select.onchange = () => onSelectState?.(Number(select.value));
   select.title = code + ' · ' + current.title;
   nav.append(prev, select, next);
-  anchor.append(timeline, nav);
-  const assessment = modeButton('assessment', '推演评估', 'cb-fold'),
-    logic = modeButton('logic', '逻辑知识库', 'cb-fold');
-  if (current.predicates?.length) logic.append(el('span', 'cb-counter', current.predicates.length));
-  tools.append(assessment, logic);
-  if (onBranch) tools.append(action('新建分支', () => onBranch(index), 'cb-branch'));
+  const logic = modeButton('logic', assessmentHost ? '符号知识库' : '逻辑知识库', 'cb-fold');
+  if (!assessmentHost && current.predicates?.length) logic.append(el('span', 'cb-counter', current.predicates.length));
+  if (assessmentHost) {
+    anchor.setAttribute('role', 'tablist');
+    anchor.setAttribute('aria-label', '研究推演视图');
+    anchor.append(logic, timeline);
+    anchor.onkeydown = (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const nextTab = e.key === 'Home' ? logic : e.key === 'End' ? timeline :
+        e.target === logic ? timeline : logic;
+      nextTab.click();
+      nextTab.focus();
+    };
+    detail.setAttribute('role', 'tabpanel');
+    const count = el('span', 'cb-state-count', `${index + 1}/${states.length}`);
+    count.title = code + ' · ' + current.title;
+    nav.replaceChildren(prev, count, next);
+    tools.append(nav);
+  } else {
+    anchor.append(timeline, nav);
+    tools.append(modeButton('assessment', '推演评估', 'cb-fold'), logic);
+  }
+  if (onBranch) {
+    const branch = action(assessmentHost ? '' : '新建分支', () => onBranch(index), 'cb-branch');
+    branch.title = branch.ariaLabel = '新建分支';
+    tools.append(branch);
+  }
   bar.append(anchor, tools);
   wrapper.append(bar, detail);
   host.replaceChildren(wrapper);
 
   function historyPanel() {
-    renderBranchTree(detail, states, tree, index, onSelectState, memory, options.onShowGraph, walk);
+    renderBranchTree(
+      detail,
+      states,
+      tree,
+      index,
+      onSelectState,
+      memory,
+      options.onShowGraph,
+      walk,
+      !!assessmentHost,
+    );
   }
   function assessmentPanel() {
     const columns = el('div', 'cb-columns'),
@@ -578,9 +915,10 @@ export function mountCasebook(host, options) {
     if (science) main.append(science);
     columns.append(main);
     if (side.childElementCount) columns.append(side);
-    detail.append(columns);
+    (assessmentHost || detail).append(columns);
   }
   function logicPanel() {
+    const activeNode = memory.activeNode;
     const all = list(current.predicates),
       prior = new Map(list(parent?.predicates).map((p) => [p.id, p]));
     const sourceChanges = current.changes?.predicates;
@@ -599,50 +937,95 @@ export function mountCasebook(host, options) {
       filters = el('div', 'cb-filters');
     filters.setAttribute('role', 'group');
     filters.setAttribute('aria-label', '谓词类型');
-    for (const [id, title] of [
-      ['all', '全部'],
-      ['fact', '事实'],
-      ['rule', '规则'],
-    ]) {
-      const b = action(
-        title,
-        () => {
-          memory.filter = id;
-          render();
-          detail.querySelector('[aria-pressed="true"]')?.focus();
-        },
-        'cb-filter',
-      );
+    const types = new Map([
+      ['all', '全部'], ['fact', '事实'], ['rule', '规则'],
+      ['observation', '观测'], ['hypothesis', '假说'],
+    ]);
+    const available = new Set(all.map((p) => p.kind));
+    available.add('all');
+    if (!assessmentHost) for (const id of ['fact', 'rule']) available.add(id);
+    if (!available.has(memory.filter)) memory.filter = 'all';
+    for (const [id, title] of types) {
+      if (!available.has(id)) continue;
+      const b = action(title, () => {
+        memory.filter = id;
+        render();
+        detail.querySelector('.cb-filter[aria-pressed="true"]')?.focus();
+      }, 'cb-filter');
       b.setAttribute('aria-pressed', String(id === memory.filter));
       filters.append(b);
     }
-    const toggle = el('label', 'cb-check'),
-      check = el('input');
-    check.type = 'checkbox';
-    check.checked = memory.changes;
-    check.onchange = () => {
-      memory.changes = check.checked;
-      render();
-      detail.querySelector('input')?.focus();
-    };
-    toggle.append(check, document.createTextNode('仅看本次变更'));
-    top.append(filters, toggle);
+    if (assessmentHost) {
+      const count = all.filter(changed).length;
+      top.append(el('span', 'cb-pred-count', `${code} · ${all.length} 条谓词`));
+      if (count || memory.changes) {
+        const changes = action('变更', () => {
+          memory.changes = !memory.changes;
+          render();
+          detail.querySelector('.cb-filter-changes')?.focus();
+        }, 'cb-filter cb-filter-changes');
+        changes.setAttribute('aria-pressed', String(memory.changes));
+        changes.title = `${count} 条变更`;
+        filters.append(changes);
+      }
+      top.append(filters);
+    } else {
+      const toggle = el('label', 'cb-check'), check = el('input');
+      check.type = 'checkbox';
+      check.checked = memory.changes;
+      check.onchange = () => {
+        memory.changes = check.checked;
+        render();
+        detail.querySelector('input')?.focus();
+      };
+      toggle.append(check, document.createTextNode('仅看本次变更'));
+      top.append(filters, toggle);
+    }
     detail.append(top);
+    mountPrologVerifier(detail, all, code, memory);
+    const relates = (p) => (p.nodeIds || [p.nodeId]).includes(activeNode?.id);
+    if (activeNode && (!assessmentHost || !all.some(relates))) {
+      const selected = el('div', 'cb-symbol-selection');
+      selected.append(
+        el('strong', '', activeNode.label),
+        action('查看节点详情', () => memory.inspectNode(activeNode)),
+      );
+      if (!all.some(relates))
+        selected.append(el('p', '', '当前状态没有与此节点关联的符号条目。'));
+      detail.append(selected);
+    }
     const rows = el('ul', 'cb-predicates'),
       validNodes = new Set(list(current.graph?.nodes).map((n) => n.id));
     for (const p of all) {
       if ((memory.filter !== 'all' && p.kind !== memory.filter) || (memory.changes && !changed(p)))
         continue;
-      const row = el('li', 'cb-predicate'),
-        meta = el('div', 'cb-pred-meta');
+      const row = el('li', 'cb-predicate');
+      const meta = el('div', 'cb-pred-meta');
       meta.append(
-        el('span', 'cb-kind', p.kind === 'rule' ? '规则' : '事实'),
         el('span', 'cb-pred-title', p.label || p.id),
+        el('span', 'cb-kind', types.get(p.kind) || '事实'),
       );
-      if (changed(p)) meta.append(el('span', 'cb-changed', '本次变更'));
-      row.append(meta, el('code', 'cb-pred-code', p.code || ''));
-      if (onFocusNode && validNodes.has(p.nodeId))
-        row.append(action('定位节点', () => onFocusNode(p.nodeId), 'cb-locate'));
+      if (changed(p)) meta.append(el('span', 'cb-changed', assessmentHost ? '变更' : '本次变更'));
+      if (relates(p)) row.classList.add('cb-associated');
+      const value = el('code', 'cb-pred-code', p.code || '');
+      const linked = onFocusNode && validNodes.has(p.nodeId);
+      if (assessmentHost) {
+        const line = linked
+          ? action('', () => onFocusNode(relates(p) ? activeNode.id : p.nodeId), 'cb-pred-line')
+          : el('div', 'cb-pred-line');
+        if (linked) line.title = '定位图谱节点';
+        const serial = el('span', 'cb-pred-number', String(rows.childElementCount + 1).padStart(2, '0'));
+        serial.setAttribute('aria-hidden', 'true');
+        const body = el('div', 'cb-pred-body');
+        body.append(value, meta);
+        line.append(serial, body);
+        row.append(line);
+        if (relates(p) && !rows.querySelector('.cb-associated') && memory.inspectNode)
+          row.append(action('节点详情', () => memory.inspectNode(activeNode), 'cb-locate'));
+      } else {
+        row.append(meta, value);
+        if (linked) row.append(action('定位节点', () => onFocusNode(p.nodeId), 'cb-locate'));
+      }
       rows.append(row);
     }
     if (!rows.childElementCount)
@@ -650,20 +1033,41 @@ export function mountCasebook(host, options) {
         el('li', 'cb-empty', all.length ? '当前筛选没有匹配谓词。' : '此状态尚未录入逻辑谓词。'),
       );
     detail.append(rows);
+    const match = rows.querySelector('.cb-associated');
+    if (match) rows.scrollTop = match.offsetTop - rows.offsetTop;
   }
   function render() {
-    for (const [type, b] of modes) b.setAttribute('aria-expanded', String(type === memory.panel));
+    for (const [type, b] of modes) {
+      const selected = type === memory.panel;
+      b.setAttribute(assessmentHost ? 'aria-selected' : 'aria-expanded', String(selected));
+      if (assessmentHost) {
+        b.tabIndex = selected ? 0 : -1;
+        if (selected) detail.setAttribute('aria-labelledby', b.id);
+      }
+    }
+    nav.hidden = !!assessmentHost && memory.panel !== 'history';
     detail.replaceChildren();
     detail.hidden = !memory.panel;
     if (memory.panel === 'history') historyPanel();
     if (memory.panel === 'assessment') assessmentPanel();
     if (memory.panel === 'logic') logicPanel();
   }
+  if (assessmentHost) assessmentPanel();
   render();
   const teardown = () => wrapper.remove();
   const state = {teardown, memory, key};
   views.set(host, state);
   return {
+    showLogic() {
+      memory.panel = 'logic';
+      render();
+    },
+    revealNode(node, inspect) {
+      memory.activeNode = node;
+      memory.inspectNode = inspect;
+      if (node) Object.assign(memory, {panel: 'logic', filter: 'all', changes: false});
+      render();
+    },
     destroy() {
       if (views.get(host) === state) views.delete(host);
       teardown();

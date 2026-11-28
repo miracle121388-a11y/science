@@ -1,31 +1,16 @@
 /* The same question form is used on the home screen and in active research. */
-body:not([data-screen='start'])
-  :is(#homeIntro, #homeCases, #walkthrough, #attachStart, #startFiles, .start-send-label),
+body:not([data-screen='start']) :is(#homeIntro, .start-send-label),
 body:not([data-screen='build']) #buildHost,
-body:not([data-screen='case']) #caseSummary,
-body[data-screen='start']
-  :is(
-    .project-bar,
-    .tabbar,
-    #graphSpace,
-    #recordSpace,
-    .compose-heading,
-    .composer-options,
-    .workspace-send-label
-  ),
-body[data-screen='build'] :is(.tabbar, #graphSpace, #recordSpace, .compose-zone, #newSession),
-#caseSummary:empty,
+body:not([data-screen='active']) #recordSpace,
+body[data-screen='start'] :is(.project-bar h1, .composer-options, .workspace-send-label),
+body[data-screen='build'] .compose-zone,
+#caseAssessment:empty,
 #startFiles:empty {
   display: none;
 }
 
 body[data-screen] {
-  min-height: 100vh;
   min-height: 100svh;
-}
-body[data-screen='start'] .studio > :not(#homeIntro, .compose-zone, #homeCases),
-body[data-screen='build'] .studio > :not(.project-bar, #buildHost) {
-  display: none;
 }
 
 .mast {
@@ -60,16 +45,6 @@ body[data-screen='build'] .studio > :not(.project-bar, #buildHost) {
 body[data-screen='start'] {
   background: #fafbf8;
 }
-body[data-screen='start'] .studio {
-  width: min(760px, calc(100% - 48px));
-  min-height: calc(100vh - 62px);
-  min-height: calc(100svh - 62px);
-  margin-inline: auto;
-  padding: clamp(44px, 8vh, 84px) 0 clamp(88px, 21vh, 205px);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
 #homeIntro {
   text-align: center;
   margin-bottom: clamp(27px, 3.5vh, 39px);
@@ -77,7 +52,7 @@ body[data-screen='start'] .studio {
 #homeTitle {
   margin: 0;
   font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', serif;
-  font-size: clamp(40px, 4.2vw, 60px);
+  font-size: clamp(32px, 3vw, 48px);
   font-weight: 630;
   line-height: 1.32;
   letter-spacing: 0.015em;
@@ -132,8 +107,7 @@ body[data-screen='start'] .composer-tools {
   margin-top: 12px;
   justify-content: space-between;
 }
-#attachStart,
-#walkthrough {
+#attachStart {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -143,21 +117,11 @@ body[data-screen='start'] .composer-tools {
   font-size: 14px;
   font-weight: 490;
   --icon: 16px;
-}
-#attachStart {
   min-height: 38px;
   padding: 0 9px;
   margin-left: -4px;
 }
-#walkthrough {
-  align-self: center;
-  margin-top: 18px;
-  min-height: 42px;
-  padding: 0 11px;
-  color: #5d6d61;
-}
-#attachStart:hover,
-#walkthrough:hover {
+#attachStart:hover {
   color: #145247;
   background: #edf3ec;
 }
@@ -268,23 +232,6 @@ body[data-screen='start'] #send i {
 body[data-screen='build'] {
   background: #f8faf6;
 }
-body[data-screen='build'] .studio {
-  width: min(920px, 100%);
-  padding: 0 clamp(16px, 4vw, 48px) 50px;
-}
-body[data-screen='build'] .project-bar {
-  align-items: center;
-  padding: clamp(28px, 6vh, 66px) 0 16px;
-}
-body[data-screen='build'] .crumb {
-  display: none;
-}
-body[data-screen='build'] #projectTitle {
-  margin: 0;
-  color: #1d372c;
-  font-size: clamp(26px, 3vw, 36px);
-  overflow-wrap: anywhere;
-}
 #buildHost {
   min-width: 0;
 }
@@ -316,8 +263,7 @@ body[data-screen='build'] #projectTitle {
   border-color: #a1b9a5;
   color: #546c57;
 }
-.build-card,
-.case-overview {
+.build-card {
   border: 1px solid #d8e1d6;
   border-radius: 12px;
   background: #fff;
@@ -327,8 +273,7 @@ body[data-screen='build'] #projectTitle {
 .build-card {
   padding: clamp(20px, 4.5vw, 38px);
 }
-.build-card :is(h2, h3),
-.case-overview :is(h2, h3) {
+.build-card :is(h2, h3) {
   font-weight: 620;
   line-height: 1.45;
   color: #253e31;
@@ -337,12 +282,10 @@ body[data-screen='build'] #projectTitle {
 .build-card h2 {
   font-size: clamp(21px, 2vw, 26px);
 }
-.build-card h3,
-.case-overview h3 {
+.build-card h3 {
   font-size: 17px;
 }
 .build-card p,
-.case-overview p,
 .build-note {
   line-height: 1.7;
 }
@@ -407,18 +350,8 @@ body[data-screen='build'] #projectTitle {
   color: #617367;
   font-size: 14px;
 }
-.case-overview {
-  padding: 16px clamp(17px, 2vw, 27px);
-  margin: 8px 0 14px;
-  background: #fcfefa;
-}
-.case-overview :is(ol, ul),
 .build-card :is(ol, ul) {
-  padding-left: 1.6em;
-  line-height: 1.65;
-}
-.case-overview h2 {
-  font-size: 19px;
+  padding-left: 23px;
 }
 @media (max-width: 720px) {
   .header-end button span {
@@ -426,11 +359,6 @@ body[data-screen='build'] #projectTitle {
   }
   .mast {
     padding-inline: 16px;
-  }
-  body[data-screen='start'] .studio {
-    width: min(600px, calc(100% - 36px));
-    min-height: calc(100svh - 53px);
-    padding: clamp(38px, 7vh, 75px) 0 clamp(65px, 18vh, 130px);
   }
   #homeIntro {
     margin-bottom: 24px;
@@ -452,22 +380,8 @@ body[data-screen='build'] #projectTitle {
     min-height: 80px;
   }
   #attachStart,
-  #walkthrough,
   body[data-screen='start'] #send {
     min-height: 44px;
-  }
-  #walkthrough {
-    margin-top: 10px;
-  }
-  body[data-screen='build'] .project-bar {
-    display: block;
-    padding-top: 24px;
-  }
-  body[data-screen='build'] .project-actions {
-    margin-top: 10px;
-  }
-  body[data-screen='build'] .project-actions .file-toggle {
-    font-size: 13px;
   }
   .build-stepper {
     gap: 4px;
@@ -481,15 +395,6 @@ body[data-screen='build'] #projectTitle {
   .build-actions {
     row-gap: 8px;
   }
-}
-@media (max-height: 580px) and (orientation: landscape) {
-  body[data-screen='start'] .studio {
-    padding-block: 28px;
-  }
-}
-.studio #caseSummary.case-overview {
-  padding: 12px 16px;
-  background: #fbfcf8;
 }
 .case-orientation {
   display: flex;
@@ -505,7 +410,6 @@ body[data-screen='build'] #projectTitle {
   margin: 0;
 }
 .case-orientation .build-back {
-  white-space: nowrap;
   min-height: auto;
 }
 .graph-options [data-case-export] {
@@ -514,20 +418,6 @@ body[data-screen='build'] #projectTitle {
   margin: 0;
   white-space: nowrap;
   border: 0;
-}
-@media (max-width: 640px) {
-  .studio #caseSummary.case-overview {
-    padding: 9px;
-  }
-  .case-orientation {
-    align-items: flex-start;
-  }
-  .case-orientation p {
-    font-size: 13px;
-  }
-}
-body:is([data-screen='case'], [data-screen='chat']) #workHome {
-  display: none;
 }
 .build-routes {
   display: flex;
@@ -554,16 +444,3 @@ body:is([data-screen='case'], [data-screen='chat']) #workHome {
   opacity: 0.56;
   cursor: wait;
 }
-.case-orientation .next-observation {
-  margin-top: 5px;
-  color: #25624b;
-}
-@media (max-width: 640px) {
-  .case-orientation:has(.build-back) {
-    flex-wrap: wrap;
-  }
-}
-
-#homeCases { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:0 12px; margin-top:14px; }
-#homeCases #walkthrough {margin-top:0;}
-#homeCases a {padding:10px; color:#245e50; font-size:14px; text-underline-offset:4px;}

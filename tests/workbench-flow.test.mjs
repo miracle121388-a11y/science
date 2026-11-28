@@ -1,0 +1,368 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {
+  appendDiscoveryState,
+  candidatePromptsForWorkbench,
+  discoverySnapshot,
+  evolveDiscoveryTurn,
+  forkCaseToDiscovery,
+  renderDiscoveryTurn,
+  renderEvidenceChoices,
+  seedDiscoveryState,
+} from '../public/live-discovery.js';
+import {readArchive} from '../public/discovery.js';
+import {validateDiagram} from '../public/graph-edit.js';
+import {neptuneCase} from '../public/neptune-case.js';
+import {plutoCase} from '../public/pluto-case.js';
+
+function createMiniDom() {
+  class MiniElement {
+    constructor(tag, ns = null) {
+      this.tagName = String(tag).toUpperCase();
+      this.namespaceURI = ns;
+      this.className = '';
+      this.id = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.type = '';
+      this.value = '';
+      this.title = '';
+      this.dataset = {};
+      this.style = {};
+      this.attributes = new Map();
+      this.children = [];
+      this._text = '';
+      this.onclick = null;
+      this.oninput = null;
+      this.onchange = null;
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._text;
+      return this._text + this.children.map((c) => c.textContent ?? '').join('');
+    }
+    set textContent(v) {
+      this._text = String(v ?? '');
+      this.children = [];
+    }
+    get valueAsNumber() {
+      return Number(this.value);
+    }
+    get childElementCount() {
+      return this.children.filter((c) => c instanceof MiniElement).length;
+    }
+    setAttribute(k, v) {
+      this.attributes.set(k, String(v));
+    }
+    getAttribute(k) {
+      return this.attributes.get(k) ?? null;
+    }
+    removeAttribute(k) {
+      this.attributes.delete(k);
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n === null || n === undefined || n === '') continue;
+        if (typeof n === 'string') {
+          const t = new MiniElement('#text');
+          t._text = n;
+          this.children.push(t);
+        } else {
+          this.children.push(n);
+        }
+      }
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this._text = '';
+      this.append(...nodes);
+    }
+    findAll(pred, acc = []) {
+      if (pred(this)) acc.push(this);
+      for (const c of this.children) {
+        if (c instanceof MiniElement) c.findAll(pred, acc);
+      }
+      return acc;
+    }
+  }
+  return {
+    createElement: (tag) => new MiniElement(tag),
+    createElementNS: (ns, tag) => new MiniElement(tag, ns),
+    createTextNode: (txt) => {
+      const t = new MiniElement('#text');
+      t._text = String(txt ?? '');
+      return t;
+    },
+  };
+}
+
+test('unified workbench index.html exposes project-bound rail, demo projects, and fork action', async () => {
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="projectsTitle">项目选择</);
+  assert.match(html, /id="newSession"/);
+  assert.match(html, /id="caseProjects"/);
+  assert.match(html, /data-reference="neptune-lab"[\s\S]*?海王星发现 · 交互式工作台/);
+  assert.match(html, /data-reference="neptune"[\s\S]*?海王星发现 · 完整推演全景/);
+  assert.match(html, /data-reference="pluto"[\s\S]*?冥王星发现推演/);
+  assert.match(html, /<h3>我的研究<\/h3>\s*<div id="sessions"><\/div>/);
+  assert.match(html, /id="forkStateBtn"/);
+});
+
+test('neptune-lab S0 seed populates 6 axioms + 7-planet baseline in Lane 0, empty Lane 1, and target anomaly in Lane 2', () => {
+  const session = {reference: 'neptune-lab', states: []};
+  const s0 = appendDiscoveryState(session, [], seedDiscoveryState());
+  assert.equal(s0.id, 'S0');
+  validateDiagram(s0.graph);
+  const lane0 = s0.graph.nodes.filter((n) => n.lane === 0);
+  const lane1 = s0.graph.nodes.filter((n) => n.lane === 1);
+  const lane2 = s0.graph.nodes.filter((n) => n.lane === 2);
+  assert.ok(lane0.length >= 10, 'Lane 0 has physical axioms and known planetary facts');
+  assert.equal(lane1.length, 0, 'Lane 1 starts empty before abduction');
+  assert.equal(lane2.length, 1, 'Lane 2 highlights the target 133 arcsec anomaly');
+  assert.match(lane2[0].label, /133″/);
+  assert.ok(s0.predicates.length >= 10, 'S0 carries real Prolog clauses');
+  assert.ok(s0.predicates.some((p) => p.code.includes('gravitational_force')));
+  assert.ok(s0.predicates.some((p) => p.code.includes('observed_anomaly')));
+
+  // Custom NEPTUNE_LAB_SEED contract from neuro-agent also normalizes cleanly
+  const custom = seedDiscoveryState({
+    title: '自定义海王星基线',
+    phenomenon: '天王星 133″ 异常',
+    nodes: [
+      {id: 'ax1', label: '牛顿引力', lane: 0, col: 0},
+      {id: 'nep_anomaly', label: '天王星 133″ 偏差', lane: 2, col: 0, accent: true},
+    ],
+    edges: [],
+    clauses: [
+      {id: 'c1', code: 'axiom(newton_gravity).', kind: 'rule', label: '引力公理', linkedNodeIds: ['ax1']},
+      {id: 'c2', code: 'observed_anomaly(uranus, 133, 1845, seven_planets).', kind: 'observation', label: '异常', linkedNodeIds: ['nep_anomaly']},
+    ],
+  });
+  validateDiagram(custom.graph);
+  assert.equal(custom.predicates.length, 2);
+});
+
+const readingModel = {
+  title: '重复读数模型',
+  axis: {id: 't', label: '时间', unit: '1', start: 0, end: 2, steps: 2},
+  parameters: [{id: 'level', label: '读数', unit: '1', value: 12, min: 10, max: 14}],
+  outputs: [{id: 'reading', label: '读数', unit: '1', expression: 'level + t * 0'}],
+  checks: [{label: '读数非负', left: 'reading', right: '0', op: '>='}],
+};
+
+const signal = {
+  id: 'hyp_signal', label: '可重复信号', mechanism: '同一信号被各传感器记录',
+  prediction: '独立传感器复测读数相同', test: '比较第三台传感器的读数',
+  status: 'supported', prologRule: 'explains_anomaly(reading_offset, repeatable_signal).',
+};
+
+const retest = {kind: 'observation', label: '独立复测', reason: '检验信号能否复现', prompt: '提交另一台传感器的读数。'};
+
+test('workbench accumulates explicit rules and archives branches verified by Scryer', async () => {
+  const session = {reference: 'neptune-lab', states: []};
+  const s0 = appendDiscoveryState(session, [], seedDiscoveryState());
+  const initialEvidence = [{
+    id: 'case-modern-tables', title: '用户复测记录', text: '两台传感器都读出 12。', kind: 'observation',
+    groundClauses: [{id: 'untrusted', code: 'empirically_verified(injected, untrusted_packet).'}],
+  }];
+  const t1 = await evolveDiscoveryTurn({
+    session, parentState: s0, entryId: 'e1', evidence: initialEvidence,
+    turn: {
+      title: '比较独立读数', summary: '两次读数一致。',
+      groundedFacts: [
+        {id: 'sample_a', label: 'A 读数', predicate: 'sample(sensor_a, 12).'},
+        {id: 'sample_b', label: 'B 读数', predicate: 'sample(sensor_b, 12).'},
+      ],
+      hypotheses: [
+        {
+          id: 'hyp_bias', label: '单台传感器偏置', mechanism: '偏置只出现在 A 传感器',
+          prediction: '传感器读数不一致', test: '比较 A 与 B 的读数', status: 'proposed',
+          evidence: [initialEvidence[0].id], prologRule: 'hypothesis(single_sensor_bias).',
+          conflictRule: 'integrity_conflict(single_sensor_bias, samples_agree) :- hypothesis(single_sensor_bias), sample(sensor_a, V), sample(sensor_b, V).',
+        },
+        {...signal, evidence: [initialEvidence[0].id]},
+      ],
+      next: [retest],
+    },
+  });
+  assert.equal(t1.prologVerification.ok, true, t1.prologVerification.error);
+  assert.equal(t1.prunedStates.length, 1);
+  const [pruned] = t1.prunedStates;
+  assert.equal(pruned.parent, 'S0');
+  assert.equal(pruned.sourceStatus, 'pruned');
+  assert.deepEqual(pruned.prolog.conflicts, [{conflictType: 'single_sensor_bias', detail: 'samples_agree'}]);
+  assert.equal(t1.trunkState.parent, 'S0');
+  assert.equal(t1.trunkState.sourceStatus, 'partial');
+  assert.deepEqual(t1.prologVerification.conflicts, []);
+  assert.deepEqual(t1.prologVerification.verified, []);
+  assert.ok(t1.trunkState.graph.nodes.length > s0.graph.nodes.length);
+  const grounded = t1.trunkState.graph.nodes.find((node) => node.detail.includes(initialEvidence[0].text));
+  assert.equal(grounded.lane, 0);
+  assert.equal(grounded.groundedNew, true);
+  assert.ok(!t1.trunkState.predicates.some(({code}) => /untrusted_packet|bouvard_1821/.test(code)));
+
+  const t2 = await evolveDiscoveryTurn({
+    session, parentState: t1.trunkState, entryId: 'e2', evidence: initialEvidence,
+    turn: {
+      title: '计算预期读数', summary: '模型预期稳定在 12。',
+      hypotheses: [{...signal, status: 'verified'}], numericalModel: readingModel, next: [retest],
+    },
+  });
+  assert.equal(t2.prologVerification.ok, true, t2.prologVerification.error);
+  assert.equal(t2.trunkState.parent, t1.trunkState.id);
+  assert.ok(t2.trunkState.graph.nodes.some(({label}) => label === readingModel.title));
+  assert.ok(t2.trunkState.predicates.some(({code}) => code === 'sample(sensor_a, 12).'));
+  assert.deepEqual(t2.prologVerification.predictions, [], 'A model alone does not introduce a symbolic prediction');
+  assert.notEqual(t2.trunkState.sourceStatus, 'discovered');
+
+  const observation = {id: 'reading-c', title: 'C 读数', text: '独立传感器 C 的读数是 12。', kind: 'observation'};
+  const supplied = [...initialEvidence, observation];
+  const verifiedTurn = {
+    title: '用独立传感器复测', summary: '独立读数与预测一致。',
+    groundedFacts: [{id: 'sample_c', label: 'C 读数', predicate: 'sample(sensor_c, 12).'}],
+    hypotheses: [{
+      ...signal, status: 'verified', evidence: [observation.id],
+      prologRule: 'empirically_verified(repeatable_signal, independent_reading) :- sample(sensor_a, V), sample(sensor_c, V).',
+    }],
+    next: [retest],
+  };
+  const draft = discoverySnapshot(verifiedTurn, supplied, t2.trunkState);
+  assert.notEqual(draft.sourceStatus, 'discovered', 'A clause in an unchecked snapshot cannot establish closure');
+  const t3 = await evolveDiscoveryTurn({
+    session, parentState: t2.trunkState, entryId: 'e3', evidence: supplied, turn: verifiedTurn,
+  });
+  assert.equal(t3.prologVerification.ok, true, t3.prologVerification.error);
+  assert.deepEqual(t3.prologVerification.verified, [{body: 'repeatable_signal', match: 'independent_reading'}]);
+  assert.equal(t3.trunkState.sourceStatus, 'discovered');
+  assert.equal(t3.trunkState.status, '实证闭环');
+
+  const exported = {format: 'xiangli-casebook/1', title: '重复读数推演', states: session.states};
+  const imported = readArchive(JSON.parse(JSON.stringify(exported)), validateDiagram);
+  assert.deepEqual(imported.states.map(({id, parent, sourceStatus}) => [id, parent, sourceStatus]),
+    session.states.map(({id, parent, sourceStatus}) => [id, parent, sourceStatus]));
+});
+
+test('a verification error leaves provider conclusions unverified', async () => {
+  const session = {reference: 'neptune-lab', states: []};
+  const parentState = appendDiscoveryState(session, [], seedDiscoveryState());
+  const failure = {ok: false, error: 'Scryer 执行异常', conflicts: [], verified: []};
+  const turn = {
+    title: '检查观测', summary: '待校验',
+    hypotheses: [{...signal, status: 'verified'}, {id: 'try_b', label: '另一种解释', status: 'falsified'}],
+  };
+  const result = await evolveDiscoveryTurn({
+    session, turn, parentState, verifyFn: async () => failure,
+    evidence: [{id: 'case-berlin', title: '用户复测', text: '独立复测得到读数 12。'}],
+  });
+  assert.equal(result.trunkState.status, '符号校验失败 · 待修复');
+  assert.notEqual(result.trunkState.sourceStatus, 'discovered');
+  assert.equal(result.prunedStates.length, 0);
+  assert.deepEqual(turn.hypotheses.map(({status}) => status), ['proposed', 'proposed']);
+});
+
+test('archive forks clone prior states and do not reconstruct live evidence', async () => {
+  const forkedNep = forkCaseToDiscovery(neptuneCase, neptuneCase.states, 'N6');
+  assert.equal(forkedNep.selectedState, 'N6');
+  assert.deepEqual(forkedNep.states, neptuneCase.states.slice(0, 7));
+  assert.deepEqual(forkedNep.groundedEvidence, []);
+  const n6 = forkedNep.states.at(-1);
+  assert.notEqual(n6.predicates, neptuneCase.states[6].predicates);
+  const original = structuredClone(neptuneCase.states[6]);
+
+  const session = {mode: 'discovery', states: forkedNep.states, selectedState: 'N6'};
+  const next = await evolveDiscoveryTurn({
+    session, parentState: n6, entryId: 'fork-turn-1', evidence: forkedNep.groundedEvidence,
+    turn: {
+      title: '添加独立测量', summary: '记录用户提供的新读数。', hypotheses: [], next: [retest],
+      groundedFacts: [{id: 'fork_sample', label: '独立读数', predicate: 'fork_sample(12).'}],
+    },
+  });
+  assert.equal(next.trunkState.parent, 'N6');
+  assert.ok(next.trunkState.predicates.some(({code}) => code === 'fork_sample(12).'));
+  assert.deepEqual(neptuneCase.states[6], original);
+
+  const forkedPluto = forkCaseToDiscovery(plutoCase, plutoCase.states, 'S6');
+  assert.equal(forkedPluto.selectedState, 'S6');
+  assert.deepEqual(forkedPluto.states, plutoCase.states.slice(0, 7));
+  assert.deepEqual(forkedPluto.groundedEvidence, []);
+});
+
+test('workbench prompt bar offers only a generic action', () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = createMiniDom();
+  try {
+    const suggestions = candidatePromptsForWorkbench();
+    assert.equal(suggestions.length, 1);
+    const [action] = suggestions;
+    assert.equal(action.role, 'abduction');
+    assert.equal(action.isActionOnly, true);
+    assert.equal(action.groundClauses, undefined);
+
+    const evidenceHost = globalThis.document.createElement('section');
+    const submitted = [];
+    renderEvidenceChoices(evidenceHost, {
+      evidence: [], disabled: false,
+      submit: (item, prompt) => submitted.push({id: item.id, prompt}),
+    });
+    const triggers = evidenceHost.findAll((el) => el.className === 'discovery-capsule-trigger');
+    assert.equal(triggers.length, 1);
+    assert.equal(triggers[0].disabled, false);
+    triggers[0].onclick();
+    assert.deepEqual(submitted, [{id: action.id, prompt: action.prompt}]);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('turn card renders supplied evidence, symbolic results and numerical controls', () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = createMiniDom();
+  try {
+    const turnCard = renderDiscoveryTurn(
+      {
+        stateId: 'S3',
+        submittedEvidence: [{id: 'reading-a', title: 'A 读数', text: 'A 表读数为 12。'}],
+        prunedStates: [{id: 'S1', shortTitle: '单台偏差', prolog: {conflicts: [{conflictType: 'sensor_bias', detail: 'samples_agree'}]}}],
+        prologVerification: {
+          ok: true,
+          engine: 'Scryer Prolog (WASM)',
+          elapsedMs: 2.1,
+          clauseCount: 16,
+          conflicts: [],
+          explanations: [{target: 'reading_offset', by: 'repeatable_signal'}],
+          predictions: [],
+          verified: [],
+        },
+        discovery: {
+          title: '核对重复读数',
+          summary: '比较模型与独立读数。',
+          groundedFacts: [{id: 'sample_a', label: 'A 读数', predicate: 'sample(sensor_a, 12).'}],
+          hypotheses: [signal],
+          rulePatches: [{action: 'modify', label: '更新读数', prologRule: 'sample(sensor_a, 12).'}],
+          numericalModel: readingModel,
+          next: [retest],
+        },
+      },
+      {
+        canContinue: true,
+        inspect: () => {},
+        inspectLogic: () => {},
+        inspectTree: () => {},
+        useSuggestion: () => {},
+        submitSuggestion: () => {},
+      },
+    );
+
+    const text = turnCard.textContent;
+    assert.match(text, /数据接地/);
+    assert.match(text, /假说与符号知识修改/);
+    assert.match(text, /双引擎验证/);
+    assert.match(text, /下一步探索建议/);
+    assert.match(text, /Scryer Prolog \(WASM\)/);
+    assert.match(text, /~ Modified/);
+    assert.ok(turnCard.findAll((el) => el.tagName === 'SVG').length >= 1, 'Renders inline SVG numerical chart');
+    assert.ok(turnCard.findAll((el) => el.type === 'range').length >= 1, 'Renders interactive parameter slider');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

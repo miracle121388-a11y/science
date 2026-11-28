@@ -15,7 +15,8 @@
     "fflate": "^0.8.3",
     "katex": "^0.19.1",
     "marked": "^18.3.0",
-    "pdfjs-dist": "5.6.205"
+    "pdfjs-dist": "5.6.205",
+    "scryer": "0.7.0"
   },
   "engines": {
     "node": ">=24"

@@ -1,4 +1,4 @@
-import {readFile, writeFile, mkdir, copyFile, readdir} from 'node:fs/promises';
+import {readFile, mkdir, copyFile, readdir} from 'node:fs/promises';
 import {gzipSync} from 'node:zlib';
 import {build} from 'esbuild';
 const assets = {};
@@ -13,15 +13,19 @@ for (const file of await readdir('public')) {
       ? 'text/html'
       : file.endsWith('.js')
         ? 'text/javascript'
-        : 'text/plain';
+        : file.endsWith('.wasm')
+          ? 'application/wasm'
+          : 'text/plain';
   await add('/' + file, 'public/' + file, type);
 }
 import {vendors} from './vendors.mjs';
-for (const [url, bytes] of Object.entries(await vendors()))
-  assets[url] = {mime: 'text/javascript', data: gzipSync(bytes).toString('base64')};
+for (const [url, bytes] of Object.entries(await vendors())) {
+  const mime = url.endsWith('.wasm') ? 'application/wasm' : 'text/javascript';
+  assets[url] = {mime, data: gzipSync(bytes, {level: 9}).toString('base64')};
+}
 const code = `import {api} from './api.mjs';
 const assets=${JSON.stringify(assets)};
-export default {async fetch(request,env,ctx){const p=new URL(request.url).pathname;if(p.startsWith('/api/'))return api(request,env,ctx);const a=assets[p==='/'?'/index.html':p];if(!a)return new Response('Not found',{status:404});const bytes=Uint8Array.from(atob(a.data),c=>c.charCodeAt(0));return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),{headers:{'Content-Type':a.mime+'; charset=utf-8','X-Content-Type-Options':'nosniff'}})}};`;
+export default {async fetch(request,env,ctx){const p=new URL(request.url).pathname;if(p.startsWith('/api/'))return api(request,env,ctx);const a=assets[p==='/'?'/index.html':p];if(!a)return new Response('Not found',{status:404});const bin=atob(a.data),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);const ct=a.mime==='application/wasm'?a.mime:a.mime+'; charset=utf-8';return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),{headers:{'Content-Type':ct,'X-Content-Type-Options':'nosniff'}})}};`;
 await mkdir('dist/.openai', {recursive: true});
 await copyFile('.openai/hosting.json', 'dist/.openai/hosting.json');
 await build({

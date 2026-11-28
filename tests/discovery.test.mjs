@@ -10,6 +10,9 @@ import {
 } from '../public/discovery.js';
 import {validateDiagram} from '../public/graph-edit.js';
 import {plutoCase} from '../public/pluto-case.js';
+import {neptuneCase} from '../public/neptune-case.js';
+import {discoverySnapshot} from '../public/live-discovery.js';
+import {uranusCase} from '../public/uranus-case.js';
 import {examples} from '../public/examples.js';
 
 test('original historical branches, facts and mapped nodes survive import', () => {
@@ -39,6 +42,41 @@ test('original historical branches, facts and mapped nodes survive import', () =
     'S8',
   );
 });
+test('the Neptune archive keeps its historical branches and every symbolic link', () => {
+  const archive = readArchive(JSON.parse(JSON.stringify(neptuneCase)), validateDiagram);
+  assert.equal(archive.selectedState, 'N0');
+  assert.equal(archive.states.length, 12);
+  assert.equal(archive.states[11].parent, 'N9');
+  assert.equal(archive.states[11].sourceStatus, 'discovered');
+  assert.equal(archive.states.filter((state) => state.parent === 'N0' && state.sourceStatus === 'pruned').length, 5);
+  for (const state of archive.states) {
+    const ids = new Set(state.graph.nodes.map((node) => node.id));
+    for (const clause of state.predicates) assert.ok(clause.nodeIds.every((id) => ids.has(id)));
+  }
+});
+
+test('a live discovery snapshot distinguishes the anomaly, evidence and hypotheses', () => {
+  const {graph} = discoverySnapshot({title: '复核残差', summary: '待检验', hypotheses: [{
+    label: '仪器系统误差', mechanism: '偏置', prediction: '独立观测不复现',
+    test: '比较同历元', evidence: ['e1'],
+  }]}, [{id: 'e1', title: '观测表', text: '同历元有两份记录'}]);
+  validateDiagram(graph);
+  assert.deepEqual(graph.nodes.map(({lane}) => lane), [2, 0, 1]);
+  assert.deepEqual(graph.edges.map(({from, to}) => [from, to]), [
+    ['hypothesis-1', 'anomaly'], ['e1', 'hypothesis-1'],
+  ]);
+});
+
+test('the Uranus workbench preserves both archived branches when a new branch is added', () => {
+  const archive = readArchive(uranusCase, validateDiagram);
+  const session = {reference: 'uranus', build: newDraft('怎样区分两种解释？', 'S5')};
+  assert.equal(archive.selectedState, 'S5');
+  assert.deepEqual(archive.states[5].compared, ['S2', 'S4']);
+  assert.equal(confirmKnown(session, archive.states), 'S6');
+  assert.equal(session.states[0].parent, 'S5');
+  assert.equal(archive.states.length, 6);
+});
+
 test('guided research records each confirmed step, leaves unedited suggestions optional and supports branching', () => {
   const session = {build: newDraft('摆长影响周期吗？')};
   const d = session.build;

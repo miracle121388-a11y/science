@@ -1,0 +1,1544 @@
+import {button, el, nf} from './ui.js';
+import {evaluate} from './engine.js';
+import {appendState} from './discovery.js';
+import {NEPTUNE_LAB_SEED} from './neptune-grounding.js';
+
+export const phenomenon = NEPTUNE_LAB_SEED.phenomenon;
+
+const VERDICT_META = {
+  proposed: {label: '待检验', cls: 'is-proposed'},
+  supported: {label: '当前支持', cls: 'is-supported'},
+  weakened: {label: '证据削弱', cls: 'is-weakened'},
+  falsified: {label: '已证伪剪枝', cls: 'is-falsified'},
+  verified: {label: '实证闭环', cls: 'is-verified'},
+};
+
+let prologModulePromise = null;
+
+export function loadPrologEngine() {
+  if (!prologModulePromise) {
+    const spec = './prolog-engine.js';
+    prologModulePromise = import(spec).catch(() => null);
+  }
+  return prologModulePromise;
+}
+
+function hashId(text) {
+  let h = 2166136261;
+  for (const ch of String(text || '')) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function cleanId(raw, fallbackPrefix, label) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^A-Za-z0-9_:-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (cleaned) return cleaned.slice(0, 68);
+  return `${fallbackPrefix}_${hashId(label)}`.slice(0, 68);
+}
+
+function prologAtom(value) {
+  return (
+    "'" +
+    String(value ?? '')
+      .replaceAll('\\', '\\\\')
+      .replaceAll("'", "''")
+      .replace(/[\r\n]+/g, ' ')
+      .trim()
+      .slice(0, 140) +
+    "'"
+  );
+}
+
+function sanitizeClauseCode(code, fallbackFunctor, fallbackLabel) {
+  const raw = String(code || '').trim();
+  if (raw && /^[a-z][A-Za-z0-9_]*\s*(\(|:-|.)/.test(raw)) {
+    return raw.endsWith('.') ? raw : raw + '.';
+  }
+  return `${fallbackFunctor}(${prologAtom(fallbackLabel || raw || 'item')}).`;
+}
+
+function normalizeClauseKind(kind, code) {
+  if (['fact', 'rule', 'observation', 'hypothesis'].includes(kind)) return kind;
+  return String(code || '').includes(':-') ? 'rule' : 'fact';
+}
+
+function isReachable(edges, start, target) {
+  if (start === target) return true;
+  const queue = [start];
+  const visited = new Set([start]);
+  while (queue.length) {
+    const cur = queue.shift();
+    for (const edge of edges) {
+      if (edge.from !== cur) continue;
+      if (edge.to === target) return true;
+      if (!visited.has(edge.to)) {
+        visited.add(edge.to);
+        queue.push(edge.to);
+      }
+    }
+  }
+  return false;
+}
+
+function addSafeEdge(edges, nodeIds, edge) {
+  const from = edge?.from || edge?.source;
+  const to = edge?.to || edge?.target;
+  if (!from || !to || from === to || !nodeIds.has(from) || !nodeIds.has(to)) return false;
+  if (edges.some((existing) => existing.from === from && existing.to === to)) return false;
+  if (isReachable(edges, to, from)) return false;
+  edges.push({
+    ...(edge.id ? {id: String(edge.id)} : {}),
+    from,
+    to,
+    type: ['inference', 'evidence', 'context'].includes(edge.type) ? edge.type : 'context',
+    label: String(edge.label || '关联').slice(0, 40),
+    accent: Boolean(edge.accent),
+    ...(edge.rejected ? {rejected: true} : {}),
+  });
+  return true;
+}
+
+function fallbackSymbolicSummary(clauses) {
+  const list = Array.isArray(clauses) ? clauses : [];
+  const conflicts = [];
+  const explanations = [];
+  const predictions = [];
+  const verified = [];
+  for (const item of list) {
+    const code = typeof item === 'string' ? item : String(item?.code || '');
+    const head = code.split(':-')[0] || '';
+    const mConflict = head.match(/integrity_conflict\(\s*([^,()]+)\s*,\s*(.+)\)\s*\.?$/);
+    if (mConflict) conflicts.push({conflictType: mConflict[1].trim(), detail: mConflict[2].trim()});
+    const mExplain = head.match(/explain(?:s_anomaly|ed_phenomenon)\(\s*([^,()]+)\s*,\s*(.+)\)\s*\.?$/);
+    if (mExplain) explanations.push({target: mExplain[1].trim(), by: mExplain[2].trim()});
+    const mPred = head.match(/testable_prediction\(\s*([^,()]+)\s*,\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*(.+)\)\s*\.?$/);
+    if (mPred) {
+      predictions.push({
+        body: mPred[1].trim(),
+        lon: mPred[2].trim(),
+        tol: mPred[3].trim(),
+        mag: mPred[4].trim(),
+        disk: mPred[5].trim(),
+      });
+    }
+    const mVer = head.match(/empirically_verified\(\s*([^,()]+)\s*,\s*(.+)\)\s*\.?$/);
+    if (mVer) verified.push({body: mVer[1].trim(), match: mVer[2].trim()});
+  }
+  return {
+    ok: conflicts.length === 0,
+    engine: 'Prolog 符号校验核',
+    elapsedMs: 0,
+    clauseCount: list.length,
+    conflicts,
+    explanations,
+    predictions,
+    verified,
+  };
+}
+
+export async function verifyDiscoveryClauses(clauses, customVerify) {
+  const list = Array.isArray(clauses) ? clauses : [];
+  try {
+    const run = customVerify ?? (await loadPrologEngine())?.verifySymbolicState;
+    const result = await run?.(list);
+    if (result && typeof result === 'object') return result;
+    throw Error('未收到 Scryer 校验结果。');
+  } catch (err) {
+    return {
+      ok: false,
+      engine: 'Scryer Prolog (WASM)',
+      clauseCount: list.length,
+      conflicts: [],
+      explanations: [],
+      predictions: [],
+      verified: [],
+      error: err?.message || String(err),
+    };
+  }
+}
+
+function targetNodeOf(nodes) {
+  return (
+    nodes.find((n) => n.id === 'anomaly' || n.id === 'nep_anomaly') ||
+    nodes.find((n) => n.lane === 2) ||
+    null
+  );
+}
+
+function normalizePredicates(rawClauses, nodes) {
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  const target = targetNodeOf(nodes);
+  const fallbackNodeId = target?.id || nodes[0]?.id || 'anomaly';
+  const seenIds = new Set();
+  const out = [];
+  for (const [idx, c] of (rawClauses || []).entries()) {
+    if (!c) continue;
+    const rawObj = typeof c === 'string' ? {code: c} : c;
+    const code = String(rawObj.code || '').trim();
+    if (!code) continue;
+    let id = cleanId(rawObj.id, 'nc_clause', `${idx}_${code}`);
+    while (seenIds.has(id)) id = `${id}_${idx}`;
+    seenIds.add(id);
+    const candidates = [
+      ...(Array.isArray(rawObj.nodeIds) ? rawObj.nodeIds : []),
+      ...(Array.isArray(rawObj.linkedNodeIds) ? rawObj.linkedNodeIds : []),
+      ...(rawObj.nodeId ? [rawObj.nodeId] : []),
+    ].map((nid) => {
+      if (nodeIds.has(nid)) return nid;
+      if (nid === 'nep_anomaly' && nodeIds.has('anomaly')) return 'anomaly';
+      if (nid === 'anomaly' && nodeIds.has('nep_anomaly')) return 'nep_anomaly';
+      return null;
+    }).filter(Boolean);
+    const linked = [...new Set(candidates)];
+    const primary = linked[0] || fallbackNodeId;
+    const validIds = linked.length ? linked : [primary];
+    out.push({
+      id,
+      nodeId: primary,
+      nodeIds: validIds,
+      linkedNodeIds: validIds,
+      label: String(rawObj.label || rawObj.summaryZh || id),
+      kind: normalizeClauseKind(rawObj.kind, code),
+      code: code.endsWith('.') ? code : code + '.',
+      changed: Boolean(rawObj.changed || (rawObj.diff && rawObj.diff !== 'base')),
+    });
+  }
+  return out;
+}
+
+export function seedDiscoveryState(customSeed = NEPTUNE_LAB_SEED) {
+  const seed =
+    customSeed === null
+      ? {
+          title: '初始观测',
+          phenomenon,
+          nodes: [
+            {
+              id: 'anomaly',
+              label: '天王星 133″ 轨道偏差',
+              detail: phenomenon,
+              lane: 2,
+              col: 0,
+              order: 0,
+              kind: 'observation',
+              accent: true,
+              formula:
+                'observed_anomaly(uranus_longitude, deviation_arcsec(133.0), epoch(1845), unexplained_by(seven_planet_model)).',
+            },
+          ],
+          edges: [],
+          clauses: [
+            {
+              id: 'nc_anomaly_main',
+              code: 'observed_anomaly(uranus_longitude, deviation_arcsec(133.0), epoch(1845), unexplained_by(seven_planet_model)).',
+              kind: 'observation',
+              label: '核心孤立现象 · 天王星 133″ 黄经偏差',
+              linkedNodeIds: ['anomaly'],
+            },
+          ],
+        }
+      : customSeed || NEPTUNE_LAB_SEED;
+
+  const rawNodes = seed.nodes || seed.graph?.nodes || NEPTUNE_LAB_SEED.nodes;
+  const nodes = [];
+  const nodeIds = new Set();
+  for (const [idx, n] of rawNodes.entries()) {
+    const id = cleanId(n.id, 'seed_node', n.label || idx);
+    if (nodeIds.has(id)) continue;
+    nodeIds.add(id);
+    const inferredLane =
+      Number.isInteger(n.lane) && n.lane >= 0 && n.lane <= 2
+        ? n.lane
+        : Number.isFinite(n.layer)
+          ? n.layer <= 2
+            ? 0
+            : n.layer <= 4
+              ? 1
+              : 2
+          : 0;
+    const inferredCol =
+      Number.isInteger(n.col) && n.col >= 0 && n.col <= 2
+        ? n.col
+        : inferredLane === 0 && Number.isFinite(n.layer)
+          ? Math.min(2, Math.max(0, n.layer))
+          : 0;
+    nodes.push({
+      id,
+      label: String(n.label || n.shortLabel || id).slice(0, 48),
+      ...(n.fullLabel ? {fullLabel: n.fullLabel} : {}),
+      lane: inferredLane,
+      col: inferredCol,
+      order: Number.isFinite(n.order) ? n.order : idx,
+      kind: n.kind || (inferredLane === 2 ? 'observation' : inferredLane === 1 ? 'hypothesis' : 'knowledge'),
+      accent: inferredLane === 2 || Boolean(n.accent),
+      detail: String(n.detail || n.descriptionZh || seed.phenomenon || phenomenon),
+      ...(n.formula || n.predicate ? {formula: n.formula || n.predicate} : {}),
+    });
+  }
+  if (!nodes.some((n) => n.lane === 2)) {
+    nodes.push({
+      id: 'anomaly',
+      label: '天王星 133″ 轨道偏差',
+      lane: 2,
+      col: 0,
+      order: 0,
+      kind: 'observation',
+      accent: true,
+      detail: seed.phenomenon || phenomenon,
+    });
+    nodeIds.add('anomaly');
+  }
+  const edges = [];
+  for (const e of seed.edges || seed.graph?.edges || []) {
+    addSafeEdge(edges, nodeIds, e);
+  }
+  const predicates = normalizePredicates(seed.clauses || seed.predicates || [], nodes).map((p) => ({
+    ...p,
+    changed: false,
+  }));
+  const target = targetNodeOf(nodes);
+  const title = seed.title || '经典力学基线与天王星 133″ 异常';
+  const prolog = fallbackSymbolicSummary(predicates);
+
+  return {
+    parent: null,
+    title,
+    shortTitle: '经典力学基线',
+    status: seed.status || '解释断层 · 待接地',
+    sourceStatus: seed.sourceStatus || 'exploring',
+    q: 0.35,
+    assessment:
+      seed.assessment ||
+      '已装载经典天体力学公理与七大行星基线星历；右侧天王星 133″ 轨道偏差尚未闭合，请从下方接地实验观测或提出假说。',
+    diagnosis: seed.phenomenon || phenomenon,
+    delta: `初始符号知识库，共 ${predicates.length} 条 Prolog 子句、${nodes.length} 个知识节点。`,
+    focusNodeIds: [target?.id || nodes[0].id],
+    predicates,
+    prolog,
+    graph: {
+      title,
+      status: '公理基线 · 解释断层',
+      nodes,
+      edges,
+    },
+  };
+}
+
+export function appendDiscoveryState(session, referenceStates, snapshot, appendFn = appendState) {
+  const state = appendFn(session, referenceStates, snapshot);
+  if (Array.isArray(snapshot.predicates) && snapshot.predicates.length) {
+    state.predicates = normalizePredicates(snapshot.predicates, state.graph.nodes);
+  }
+  for (const key of ['delta', 'changes', 'prolog', 'sourceStatus', 'q', 'shortTitle', 'status', 'clauseDiff']) {
+    if (snapshot[key] !== undefined) state[key] = snapshot[key];
+  }
+  return state;
+}
+
+export function candidatePromptsForWorkbench() {
+  return [{
+    id: 'action-propose-hypotheses',
+    role: 'abduction',
+    isActionOnly: true,
+    title: '提出竞争假说',
+    prompt: '请根据当前资料提出能相互区分的假说，写出它们的检验条件和 Prolog 规则。',
+  }];
+}
+
+export function renderEvidenceChoices(host, {disabled, submit}) {
+  const group = el('div', null, 'discovery-stage-group');
+  for (const item of candidatePromptsForWorkbench()) {
+    const trigger = button(item.title, () => submit(item, item.prompt), 'discovery-capsule-trigger');
+    trigger.disabled = Boolean(disabled);
+    group.append(trigger);
+  }
+  host.replaceChildren(group);
+}
+
+function legacyDiscoverySnapshot(turn, evidence = [], prologVerification = null) {
+  const target = {
+    id: 'anomaly',
+    label: '天王星黄经偏差',
+    detail: phenomenon,
+    lane: 2,
+    col: 0,
+    kind: 'observation',
+    accent: true,
+  };
+  const nodes = [target];
+  const edges = [];
+  const rawClauses = [
+    {
+      id: 'nc_anomaly_main',
+      code: 'observed_anomaly(uranus_longitude, deviation_arcsec(133.0), epoch(1845), unexplained_by(seven_planet_model)).',
+      kind: 'observation',
+      label: '天王星黄经偏差',
+      linkedNodeIds: ['anomaly'],
+    },
+  ];
+  for (const [index, item] of evidence.entries()) {
+    nodes.push({
+      id: item.id,
+      label: item.title,
+      detail: [item.text, item.source].filter(Boolean).join('\n'),
+      lane: 0,
+      col: 0,
+      order: index,
+      kind: item.kind === 'case-prediction' ? 'knowledge' : 'observation',
+    });
+    rawClauses.push({
+      id: cleanId(`ev_${item.id}`, 'ev', item.title),
+      code: `submitted_evidence(${prologAtom(item.id)}, ${prologAtom(item.title)}).`,
+      kind: 'observation',
+      label: item.title,
+      linkedNodeIds: [item.id],
+      changed: true,
+    });
+  }
+  for (const [index, hypothesis] of (turn.hypotheses || []).entries()) {
+    const id = `hypothesis-${index + 1}`;
+    nodes.push({
+      id,
+      label: hypothesis.label,
+      lane: 1,
+      col: 0,
+      order: index,
+      kind: 'hypothesis',
+      detail: [
+        hypothesis.mechanism,
+        `预言：${hypothesis.prediction}`,
+        `检验：${hypothesis.test}`,
+      ].join('\n'),
+    });
+    edges.push({from: id, to: target.id, type: 'context', label: '候选解释'});
+    for (const from of hypothesis.evidence || []) {
+      if (evidence.some((item) => item.id === from)) {
+        edges.push({from, to: id, type: 'evidence', label: '相关资料'});
+      }
+    }
+    rawClauses.push({
+      id: `hyp_${index + 1}`,
+      code: sanitizeClauseCode(hypothesis.prologRule, 'candidate_hypothesis', hypothesis.label),
+      kind: 'hypothesis',
+      label: hypothesis.label,
+      linkedNodeIds: [id],
+      changed: true,
+    });
+  }
+  const predicates = normalizePredicates(rawClauses, nodes);
+  return {
+    title: turn.title,
+    assessment: turn.summary,
+    status: 'Agent 分析',
+    predicates,
+    prolog: prologVerification || fallbackSymbolicSummary(predicates),
+    graph: {title: turn.title, status: '异常与候选假说', nodes, edges},
+    focusNodeIds: [(turn.hypotheses || []).length ? 'hypothesis-1' : target.id],
+  };
+}
+
+export function discoverySnapshot(turn, evidence = [], parentState = null, prologVerification = null, options = {}) {
+  if (!parentState) {
+    return legacyDiscoverySnapshot(turn, evidence, prologVerification);
+  }
+
+  const priorNodeIds = new Set((parentState.graph?.nodes || []).map((n) => n.id));
+  const priorClauseMap = new Map((parentState.predicates || []).map((p) => [p.id, p]));
+
+  const nodes = (parentState.graph?.nodes || []).map((n) => ({
+    ...structuredClone(n),
+    isNew: false,
+    groundedNew: false,
+    accent: n.lane === 2,
+  }));
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const nodeIds = new Set(nodeById.keys());
+
+  const edges = [];
+  for (const e of parentState.graph?.edges || []) {
+    addSafeEdge(edges, nodeIds, {...structuredClone(e), accent: false});
+  }
+
+  let target = targetNodeOf(nodes);
+  if (!target) {
+    target = {
+      id: 'anomaly',
+      label: '天王星 133″ 轨道偏差',
+      detail: phenomenon,
+      lane: 2,
+      col: 0,
+      order: 0,
+      kind: 'observation',
+      accent: true,
+    };
+    nodes.push(target);
+    nodeById.set(target.id, target);
+    nodeIds.add(target.id);
+  }
+
+  const clauseMap = new Map(
+    (parentState.predicates || []).map((p) => [p.id, {...structuredClone(p), changed: false}]),
+  );
+  const clauseDiff = {added: [], modified: []};
+  const focusIds = [];
+
+  function upsertNode(spec) {
+    const id = cleanId(spec.id, 'node', spec.label);
+    const existed = nodeById.has(id);
+    if (existed) {
+      const existing = nodeById.get(id);
+      if (spec.label) existing.label = String(spec.label).slice(0, 48);
+      if (spec.detail) existing.detail = String(spec.detail);
+      if (spec.formula) existing.formula = String(spec.formula);
+      if (spec.accent !== undefined) existing.accent = Boolean(spec.accent);
+      if (spec.rejected !== undefined) existing.rejected = Boolean(spec.rejected);
+      if (spec.badge) existing.badge = spec.badge;
+      return existing;
+    }
+    const lane = [0, 1, 2].includes(spec.lane) ? spec.lane : 0;
+    const created = {
+      id,
+      label: String(spec.label || id).slice(0, 48),
+      lane,
+      col: [0, 1, 2].includes(spec.col) ? spec.col : lane === 0 ? 1 : 0,
+      order: Number.isFinite(spec.order)
+        ? spec.order
+        : nodes.filter((n) => n.lane === lane).length,
+      kind: spec.kind || (lane === 1 ? 'hypothesis' : 'observation'),
+      accent: Boolean(spec.accent),
+      isNew: true,
+      groundedNew: Boolean(spec.groundedNew),
+      ...(spec.badge ? {badge: spec.badge} : {}),
+      ...(spec.rejected ? {rejected: true} : {}),
+      detail: String(spec.detail || spec.label || ''),
+      ...(spec.formula ? {formula: String(spec.formula)} : {}),
+    };
+    nodes.push(created);
+    nodeById.set(id, created);
+    nodeIds.add(id);
+    return created;
+  }
+
+  function upsertClause({id, code, kind, label, linkedNodeIds, isConflict = false}) {
+    const cleanCode = sanitizeClauseCode(code, isConflict ? 'integrity_conflict' : 'grounded_fact', label);
+    const cid = cleanId(id, 'nc', `${label}_${cleanCode}`);
+    const prev = priorClauseMap.get(cid) || clauseMap.get(cid);
+    const isModified = Boolean(prev && prev.code !== cleanCode);
+    const isAdded = !priorClauseMap.has(cid);
+    const entry = {
+      id: cid,
+      code: cleanCode,
+      kind: normalizeClauseKind(kind, cleanCode),
+      label: String(label || cid),
+      linkedNodeIds: (linkedNodeIds || []).filter((nid) => nodeIds.has(nid)),
+      changed: isAdded || isModified,
+    };
+    clauseMap.set(cid, entry);
+    if (isAdded && !clauseDiff.added.some((x) => x.id === cid)) {
+      clauseDiff.added.push(entry);
+    } else if (isModified && !clauseDiff.modified.some((x) => x.id === cid)) {
+      clauseDiff.modified.push(entry);
+    }
+    return entry;
+  }
+
+  // 1. Ground evidence items & observations into Lane 0
+  const evidenceNodeLookup = new Map();
+  const allEvidence = [...evidence];
+  for (const obs of turn.observations || []) {
+    if (obs?.id && !allEvidence.some((x) => x.id === obs.id)) allEvidence.push(obs);
+  }
+  for (const item of allEvidence) {
+    if (!item?.id || item.isActionOnly || item.category === 'action') continue;
+    const evNodeId = cleanId(item.id, 'ev', item.title);
+    const wasInParent = priorNodeIds.has(evNodeId);
+    const evNode = upsertNode({
+      id: evNodeId,
+      label: item.title,
+      lane: 0,
+      col: 1,
+      kind: item.kind === 'case-prediction' ? 'method' : 'observation',
+      accent: !wasInParent,
+      groundedNew: !wasInParent,
+      detail: [item.text, item.source ? `来源：${item.source}` : ''].filter(Boolean).join('\n'),
+    });
+    evidenceNodeLookup.set(item.id, evNode.id);
+    if (!wasInParent) focusIds.push(evNode.id);
+    upsertClause({
+      id: `ev_${evNode.id}`,
+      code: `submitted_evidence(${prologAtom(item.id)}, ${prologAtom(item.title)}).`,
+      kind: 'fact',
+      label: `提交资料 · ${item.title}`,
+      linkedNodeIds: [evNode.id],
+    });
+  }
+
+  // 2. Ground LLM-extracted groundedFacts into Lane 0
+  for (const [idx, gf] of (turn.groundedFacts || []).entries()) {
+    if (!gf?.predicate && !gf?.label) continue;
+    const spec = gf.nodeSpec || {};
+    const gfNodeId = cleanId(spec.id || gf.id, 'fact_ground', spec.label || gf.label || gf.predicate || idx);
+    const wasInParent = priorNodeIds.has(gfNodeId);
+    const gfNode = upsertNode({
+      id: gfNodeId,
+      label: spec.label || gf.label || `接地事实 ${idx + 1}`,
+      lane: [0, 1, 2].includes(spec.lane) ? spec.lane : 0,
+      col: [0, 1, 2].includes(spec.col) ? spec.col : 2,
+      kind: spec.kind || 'observation',
+      accent: !wasInParent,
+      groundedNew: !wasInParent,
+      badge: !wasInParent ? '新增接地' : undefined,
+      detail: spec.detail || `【新增接地】${gf.label || ''}\nProlog: ${gf.predicate || ''}`.trim(),
+      formula: spec.formula || gf.predicate,
+    });
+    if (gf.sourceEvidenceId && !evidenceNodeLookup.has(gf.sourceEvidenceId)) {
+      evidenceNodeLookup.set(gf.sourceEvidenceId, gfNode.id);
+    }
+    upsertClause({
+      id: gf.id || `gf_${gfNodeId}`,
+      code: gf.predicate,
+      kind: 'observation',
+      label: gf.label || `数据接地 · ${gfNode.label}`,
+      linkedNodeIds: [gfNode.id],
+    });
+  }
+
+  // 3. Evolve hypotheses in Lane 1
+  const kernelNode =
+    nodes.find((n) => n.id === 'nep_perturbation_kernel') ||
+    nodes.find((n) => n.lane === 0 && n.kind === 'method');
+
+  const hypothesesToInclude = options.hypothesesOverride ?? (turn.hypotheses || []);
+  for (const [idx, hyp] of hypothesesToInclude.entries()) {
+    const isRejected = Boolean(options.prunedMode || hyp.status === 'falsified');
+    const hypId = cleanId(hyp.id, 'hyp', hyp.label || idx);
+    const hypNode = upsertNode({
+      id: hypId,
+      label: hyp.label,
+      lane: 1,
+      col: hyp.status === 'verified' ? 1 : 0,
+      kind: hyp.status === 'verified' ? 'result' : 'hypothesis',
+      accent: !isRejected,
+      rejected: isRejected,
+      badge: VERDICT_META[hyp.status]?.label,
+      detail: [
+        `状态：${VERDICT_META[hyp.status]?.label || '待检验'}`,
+        hyp.mechanism,
+        hyp.prediction ? `可区分预言：${hyp.prediction}` : '',
+        hyp.test ? `检验判据：${hyp.test}` : '',
+      ].filter(Boolean).join('\n'),
+      formula: hyp.prologRule,
+    });
+    focusIds.unshift(hypNode.id);
+
+    // Connect Lane 0 evidence / kernel -> Lane 1 hypothesis -> Lane 2 target
+    for (const refId of hyp.evidence || []) {
+      const fromId = evidenceNodeLookup.get(refId) || (nodeIds.has(refId) ? refId : null);
+      if (fromId) {
+        addSafeEdge(edges, nodeIds, {
+          from: fromId,
+          to: hypNode.id,
+          type: 'evidence',
+          label: isRejected ? '实测反驳' : '证据约束',
+          accent: !isRejected,
+          rejected: isRejected,
+        });
+      }
+    }
+    if (kernelNode && !edges.some((e) => e.to === hypNode.id)) {
+      addSafeEdge(edges, nodeIds, {
+        from: kernelNode.id,
+        to: hypNode.id,
+        type: 'inference',
+        label: isRejected ? '一致性检验' : '动力学反演',
+        accent: !isRejected,
+      });
+    }
+    addSafeEdge(edges, nodeIds, {
+      from: hypNode.id,
+      to: target.id,
+      type: isRejected ? 'context' : 'inference',
+      label: isRejected
+        ? '已证伪剪枝'
+        : hyp.status === 'verified'
+          ? '实证闭环解释'
+          : hyp.status === 'supported'
+            ? '主导解释路径'
+            : '候选解释',
+      accent: !isRejected,
+      rejected: isRejected,
+    });
+
+    const ruleCode =
+      hyp.prologRule ||
+      `candidate_hypothesis(${prologAtom(hypId)}, ${prologAtom(hyp.label)}, status(${hyp.status || 'proposed'})).`;
+    upsertClause({
+      id: hyp.id ? `nc_${cleanId(hyp.id, 'hyp', hyp.label)}` : `nc_${hypId}`,
+      code: ruleCode,
+      kind: 'hypothesis',
+      label: `${VERDICT_META[hyp.status]?.label || '候选假说'} · ${hyp.label}`,
+      linkedNodeIds: [hypNode.id],
+    });
+
+    if ((isRejected || options.includeConflictCheck) && hyp.conflictRule) {
+      upsertClause({
+        id: `conflict_${hypId}`,
+        code: hyp.conflictRule,
+        kind: 'rule',
+        label: `逻辑冲突检验 · ${hyp.label}`,
+        linkedNodeIds: [hypNode.id],
+        isConflict: true,
+      });
+    }
+  }
+
+  // 4. Apply symbolic rulePatches (only on non-pruned states unless explicitly requested)
+  if (!options.prunedMode) {
+    for (const [idx, patch] of (turn.rulePatches || []).entries()) {
+      if (!patch?.prologRule) continue;
+      let anchorId = focusIds[0] || target.id;
+      if (patch.nodeSpec?.id) {
+        const specNode = upsertNode({
+          ...patch.nodeSpec,
+          lane: [0, 1, 2].includes(patch.nodeSpec.lane) ? patch.nodeSpec.lane : 0,
+          accent: !priorNodeIds.has(patch.nodeSpec.id),
+        });
+        anchorId = specNode.id;
+      }
+      const replacement = patch.action === 'modify' ? priorClauseMap.get(patch.id) : null;
+      if (patch.action === 'modify' && !replacement) continue;
+      upsertClause({
+        id: patch.id || `patch_${idx + 1}_${hashId(patch.prologRule)}`,
+        code: patch.prologRule,
+        kind: replacement?.kind,
+        label: `${replacement ? '规则修正' : '新增规则'} · ${patch.label || patch.id || '符号补丁'}`,
+        linkedNodeIds: replacement?.linkedNodeIds || replacement?.nodeIds || [anchorId],
+      });
+    }
+  }
+
+  // 5. Add numerical perturbation node in Lane 1 when numericalModel is present
+  if (!options.prunedMode && turn.numericalModel) {
+    const simNode = upsertNode({
+      id: 'numerical_model',
+      label: turn.numericalModel.title || '数值模型',
+      lane: 1,
+      col: 1,
+      kind: 'method',
+      accent: true,
+      detail: '用当前轮提出的数值模型执行检验。',
+    });
+    const leadHyp = nodes.findLast((n) => n.lane === 1 && n.id !== simNode.id && !n.rejected);
+    if (leadHyp) {
+      addSafeEdge(edges, nodeIds, {
+        from: leadHyp.id,
+        to: simNode.id,
+        type: 'inference',
+        label: '定量参数反演',
+        accent: true,
+      });
+    } else if (kernelNode) {
+      addSafeEdge(edges, nodeIds, {
+        from: kernelNode.id,
+        to: simNode.id,
+        type: 'inference',
+        label: '摄动数值积分',
+        accent: true,
+      });
+    }
+    addSafeEdge(edges, nodeIds, {
+      from: simNode.id,
+      to: target.id,
+      type: 'inference',
+      label: '检验目标现象',
+      accent: true,
+    });
+    focusIds.unshift(simNode.id);
+  }
+
+  const predicates = normalizePredicates([...clauseMap.values()], nodes);
+  const prolog = prologVerification || fallbackSymbolicSummary(predicates);
+
+  // Determine sourceStatus, status label, and Q score
+  const checked = prologVerification?.ok === true;
+  const checkFailed = prologVerification?.ok === false;
+  const hasBerlinClosure = checked && prologVerification.verified?.length > 0;
+  const hasPrediction = checked && prolog.predictions?.length > 0;
+  const hasSupport =
+    prolog.explanations?.length > 0 ||
+    hypothesesToInclude.some((h) => h.status === 'supported');
+
+  let sourceStatus = 'exploring';
+  let status = '约束接地 · 探索中';
+  const parentQ = Number.isFinite(parentState.q) ? parentState.q : 0.35;
+  let q = Math.min(0.66, Math.max(parentQ + 0.14, 0.5));
+
+  if (checkFailed) {
+    status = '符号校验失败 · 待修复';
+  } else if (checked && prolog.conflicts?.length > 0) {
+    sourceStatus = 'pruned';
+    status = '已证伪剪枝';
+    q = options.prunedQ ?? 0.12;
+  } else if (hasBerlinClosure) {
+    sourceStatus = 'discovered';
+    status = '实证闭环';
+    q = 0.99;
+    target.label = '已闭合：天王星 133″ 轨道偏差';
+    target.kind = 'result';
+  } else if (hasPrediction) {
+    sourceStatus = 'partial';
+    status = '定量预言待测';
+    q = Math.min(0.92, Math.max(parentQ + 0.14, 0.88));
+  } else if (hasSupport) {
+    sourceStatus = 'partial';
+    status = '假说获支持';
+    q = Math.min(0.84, Math.max(parentQ + 0.16, 0.7));
+  }
+
+  const changedCount = predicates.filter((p) => p.changed).length;
+  const addedNodes = nodes.filter((n) => !priorNodeIds.has(n.id)).length;
+
+  return {
+    title: options.titleOverride || turn.title,
+    shortTitle: options.shortTitleOverride || turn.title,
+    assessment: options.assessmentOverride || turn.summary,
+    diagnosis: options.diagnosisOverride || turn.summary,
+    status,
+    sourceStatus,
+    q: Number(q.toFixed(2)),
+    delta: `新增 ${addedNodes} 个图谱节点，更新 ${changedCount} 条 Prolog 子句。`,
+    predicates,
+    prolog,
+    clauseDiff,
+    graph: {
+      title: options.titleOverride || turn.title,
+      status,
+      nodes,
+      edges,
+    },
+    focusNodeIds: focusIds.length ? [focusIds[0]] : [target.id],
+  };
+}
+
+export async function evolveDiscoveryTurn({
+  session,
+  referenceStates = [],
+  turn,
+  evidence = [],
+  parentState,
+  entryId,
+  verifyFn,
+}) {
+  const baseParent = parentState || seedDiscoveryState();
+  const baseGrounded = discoverySnapshot(
+    {...turn, hypotheses: [], rulePatches: [], numericalModel: null},
+    evidence,
+    baseParent,
+  );
+
+  const falsified = [];
+  const surviving = [];
+
+  for (const hyp of turn.hypotheses || []) {
+    const testSnap = discoverySnapshot(
+      {...turn, hypotheses: [hyp], rulePatches: [], numericalModel: null},
+      evidence,
+      baseParent,
+      null,
+      {prunedMode: hyp.status === 'falsified', includeConflictCheck: true},
+    );
+    const verif = await verifyDiscoveryClauses(testSnap.predicates, verifyFn);
+    hyp._prologCheck = verif;
+    if (verif.ok && verif.conflicts?.length > 0) {
+      hyp.status = 'falsified';
+      falsified.push({hyp, verif});
+    } else {
+      if (hyp.status === 'falsified' || (hyp.status === 'verified' && !verif.verified?.length)) {
+        hyp.status = 'proposed';
+      }
+      surviving.push(hyp);
+    }
+  }
+
+  const prunedStates = [];
+  for (const [idx, {hyp, verif}] of falsified.entries()) {
+    const prunedQ = Number((0.09 + ((idx * 0.02) % 0.07)).toFixed(2));
+    const prunedSnap = discoverySnapshot(
+      {...turn, hypotheses: [hyp], rulePatches: [], numericalModel: null},
+      evidence,
+      baseParent,
+      verif,
+      {
+        prunedMode: true,
+        prunedQ,
+        titleOverride: `证伪剪枝 · ${hyp.label}`,
+        shortTitleOverride: hyp.label,
+        assessmentOverride: `${hyp.mechanism}\n剪枝依据：${hyp.test || '与实测观测约束冲突'}`,
+        diagnosisOverride:
+          verif.conflicts?.length
+            ? `Scryer Prolog 冲突证明：${verif.conflicts.map((c) => `${c.conflictType}(${c.detail})`).join('；')}`
+            : `已由实测约束证伪剪枝：${hyp.label}`,
+      },
+    );
+    const prunedState = appendDiscoveryState(session, referenceStates, {
+      ...prunedSnap,
+      parent: baseParent.id || null,
+    });
+    prunedStates.push(prunedState);
+  }
+
+  const trunkDraft = discoverySnapshot(
+    {
+      ...turn,
+      hypotheses: surviving,
+    },
+    evidence,
+    baseParent,
+    null,
+    surviving.length === 0 && falsified.length > 0
+      ? {
+          titleOverride: `${turn.title}（已剪枝冲突假说）`,
+        }
+      : {},
+  );
+  let trunkVerif = await verifyDiscoveryClauses(trunkDraft.predicates, verifyFn);
+
+  // If LLM rulePatches inadvertently triggered a conflict on trunk, spawn a pruned patch branch and keep trunk consistent
+  if (trunkVerif.conflicts?.length > 0 && (turn.rulePatches || []).length > 0) {
+    const badPatchState = appendDiscoveryState(session, referenceStates, {
+      ...trunkDraft,
+      parent: baseParent.id || null,
+      title: `规则冲突剪枝 · ${turn.title}`,
+      shortTitle: '冲突规则补丁',
+      status: '已证伪剪枝',
+      sourceStatus: 'pruned',
+      q: 0.11,
+      prolog: trunkVerif,
+    });
+    prunedStates.push(badPatchState);
+    const cleanTrunkDraft = discoverySnapshot(
+      {...turn, hypotheses: surviving, rulePatches: []},
+      evidence,
+      baseParent,
+    );
+    trunkVerif = await verifyDiscoveryClauses(cleanTrunkDraft.predicates, verifyFn);
+    const cleanTrunk = appendDiscoveryState(session, referenceStates, {
+      ...cleanTrunkDraft,
+      prolog: trunkVerif,
+      parent: baseParent.id || null,
+      entryId,
+    });
+    session.selectedState = cleanTrunk.id;
+    return {
+      trunkState: cleanTrunk,
+      prunedStates,
+      prologVerification: trunkVerif,
+      clauseDiff: cleanTrunkDraft.clauseDiff,
+      baseGroundedCount: baseGrounded.predicates.length,
+    };
+  }
+
+  const finalTrunkSnap = discoverySnapshot(
+    {...turn, hypotheses: surviving},
+    evidence,
+    baseParent,
+    trunkVerif,
+  );
+  const trunkState = appendDiscoveryState(session, referenceStates, {
+    ...finalTrunkSnap,
+    parent: baseParent.id || null,
+    entryId,
+  });
+  session.selectedState = trunkState.id;
+
+  return {
+    trunkState,
+    prunedStates,
+    prologVerification: trunkVerif,
+    clauseDiff: finalTrunkSnap.clauseDiff,
+  };
+}
+
+export function forkCaseToDiscovery(sourceCase, allSourceStates, targetStateId) {
+  const list = Array.isArray(allSourceStates) && allSourceStates.length
+    ? allSourceStates
+    : sourceCase?.states || [];
+  if (!list.length) {
+    const seed = seedDiscoveryState();
+    return {
+      title: '海王星交互推演 · 分支',
+      phenomenon,
+      states: [{...seed, id: 'S0', created: Date.now()}],
+      selectedState: 'S0',
+      groundedEvidence: [],
+    };
+  }
+  const idx = Math.max(
+    0,
+    list.findIndex((st) => st.id === targetStateId),
+  );
+  const clonedStates = structuredClone(list.slice(0, idx + 1));
+  const selected = clonedStates.at(-1);
+
+  const baseName = String(sourceCase?.title || '完整案例').replace(/（.*?）|\s*·.*$/, '');
+  return {
+    title: `${baseName} · 自 ${selected.id} 交互推演`,
+    phenomenon: sourceCase?.question || phenomenon,
+    states: clonedStates,
+    selectedState: selected.id,
+    groundedEvidence: [],
+  };
+}
+
+export function renderDiscoveryBrief({
+  hasTurns,
+  busy,
+  configured,
+  restart,
+  forkedFrom,
+  currentState,
+  openLogic,
+  openTree,
+}) {
+  const card = el('section', null, 'case-exercise ns-brief-card');
+  const top = el('div', null, 'ns-brief-top');
+  const badgeText = forkedFrom
+    ? `分支自 ${forkedFrom.stateId} · 交互式推演`
+    : '神经符号推演 · Scryer Prolog WASM';
+  top.append(
+    el('span', badgeText, 'ns-kicker-pill'),
+    currentState
+      ? el(
+          'span',
+          `当前状态 ${currentState.id} · ${currentState.predicates?.length || 0} 条子句 · ${currentState.graph?.nodes?.length || 0} 节点`,
+          'ns-state-pill',
+        )
+      : '',
+  );
+  card.append(
+    top,
+    el('h2', forkedFrom ? `${forkedFrom.sourceTitle || '案例'} · 状态 ${forkedFrom.stateId} 交互分支` : '海王星发现 · 天王星 133″ 轨道异常工作台'),
+    el('p', phenomenon),
+  );
+  if (!configured) {
+    card.append(el('p', '模型服务尚未配置 API 密钥，连接后即可驱动多轮实时神经符号推演。', 'exercise-note'));
+  }
+  const actions = el('div', null, 'exercise-choices');
+  if (openLogic) {
+    actions.append(button('查看当前 Prolog 知识库', openLogic, 'tool-btn'));
+  }
+  if (openTree) {
+    actions.append(button('查看状态搜索树', openTree, 'tool-btn'));
+  }
+  if (hasTurns && restart) {
+    const trigger = button('重置回初始基线 (S0)', restart, 'tool-btn');
+    trigger.disabled = busy;
+    actions.append(trigger);
+  }
+  if (actions.childElementCount) card.append(actions);
+  if (!hasTurns) {
+    card.append(
+      el(
+        'p',
+        '输入你的观测、添加研究资料，或让 Agent 从当前知识出发提出假说。',
+        'exercise-note',
+      ),
+    );
+  }
+  return card;
+}
+
+export function renderDiscoveryEvidence(item) {
+  const details = el('details', null, 'discovery-source');
+  details.append(el('summary', item.title), el('p', item.text));
+  if (item.source) details.append(el('p', item.source, 'discovery-source-credit'));
+  return details;
+}
+
+function renderMultiSeriesChart(run, activeIds) {
+  const x = run.columns[0];
+  const seriesCols = run.columns.slice(1).filter((c) => !activeIds || activeIds.includes(c.id));
+  const wrap = el('figure', null, 'graph ns-sim-chart');
+  if (!seriesCols.length || !run.rows.length) return wrap;
+
+  const rows = run.rows;
+  let ymin = Infinity;
+  let ymax = -Infinity;
+  for (const col of seriesCols) {
+    for (const r of rows) {
+      const v = r[col.id];
+      if (Number.isFinite(v)) {
+        if (v < ymin) ymin = v;
+        if (v > ymax) ymax = v;
+      }
+    }
+  }
+  if (!Number.isFinite(ymin) || !Number.isFinite(ymax)) return wrap;
+  if (ymin === ymax) {
+    const pad = Math.abs(ymin) * 0.08 || 1;
+    ymin -= pad;
+    ymax += pad;
+  } else {
+    const pad = (ymax - ymin) * 0.06;
+    ymin -= pad;
+    ymax += pad;
+  }
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 620 220');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `${x.label} 数值摄动仿真对比曲线`);
+
+  function draw(tag, attrs, txt) {
+    const node = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (txt !== undefined) node.textContent = txt;
+    svg.append(node);
+  }
+
+  const x0 = rows[0][x.id];
+  const xSpan = rows.at(-1)[x.id] - x0 || 1;
+  const px = (v) => 72 + ((v - x0) / xSpan) * 524;
+  const py = (v) => 176 - ((v - ymin) / (ymax - ymin)) * 144;
+
+  for (let i = 0; i < 5; i++) {
+    const yy = 32 + i * 36;
+    draw('line', {x1: 72, x2: 596, y1: yy, y2: yy, stroke: '#e3e7df'});
+    const val = ymax - ((ymax - ymin) * i) / 4;
+    draw('text', {x: 66, y: yy + 4, 'text-anchor': 'end'}, Number(val.toPrecision(4)).toString());
+  }
+  if (ymin < 0 && ymax > 0) {
+    draw('line', {
+      x1: 72,
+      x2: 596,
+      y1: py(0).toFixed(1),
+      y2: py(0).toFixed(1),
+      stroke: '#b8c0b6',
+      'stroke-dasharray': '3 3',
+    });
+  }
+  for (let i = 0; i < 5; i++) {
+    const xv = x0 + (xSpan * i) / 4;
+    draw('text', {x: px(xv).toFixed(1), y: 198, 'text-anchor': 'middle'}, Number(xv.toPrecision(5)).toString());
+  }
+
+  const palette = [
+    {stroke: '#b44437', dash: '5 4'},
+    {stroke: '#235f59', dash: ''},
+    {stroke: '#3c5fa8', dash: ''},
+    {stroke: '#9b6b19', dash: '3 3'},
+  ];
+
+  const legend = el('div', null, 'ns-chart-legend');
+  seriesCols.forEach((col, idx) => {
+    const style =
+      seriesCols.length === 1
+        ? {stroke: '#235f59', dash: ''}
+        : palette[idx % palette.length];
+    const pts = rows
+      .map((r) => `${px(r[x.id]).toFixed(2)},${py(r[col.id]).toFixed(2)}`)
+      .join(' ');
+    draw('polyline', {
+      points: pts,
+      fill: 'none',
+      stroke: style.stroke,
+      'stroke-width': idx === 1 || seriesCols.length === 1 ? '2.5' : '2',
+      ...(style.dash ? {'stroke-dasharray': style.dash} : {}),
+    });
+    const item = el('span', null, 'ns-legend-item');
+    const swatch = el('i', null, 'ns-legend-swatch');
+    swatch.style.borderTopColor = style.stroke;
+    if (style.dash) swatch.style.borderTopStyle = 'dashed';
+    item.append(swatch, document.createTextNode(`${col.label || col.id}`));
+    legend.append(item);
+  });
+
+  wrap.append(
+    legend,
+    svg,
+    el('figcaption', `横轴：${x.label || x.id} [${x.unit}]  ·  采样点：${rows.length}`),
+  );
+  return wrap;
+}
+
+function renderNumericalKernel(entry, model, onParameterChange) {
+  const host = el('div', null, 'ns-numerical-box');
+  function draw() {
+    host.replaceChildren();
+    const overrides = entry.numericalOverrides || {};
+    const run = evaluate(model, overrides);
+    const head = el('div', null, 'ns-numerical-head');
+    head.append(
+      el('strong', `📐 ${model.title || '数值计算核'}`),
+      el('span', run.ok ? `RK4 / 采样 ${run.rows.length} 步` : '数值求值异常', 'ns-engine-meta'),
+    );
+    host.append(head);
+
+    if (!run.ok) {
+      host.append(el('p', '数值模型求值未通过：' + run.errors.join('；'), 'error'));
+      return;
+    }
+
+    if (Array.isArray(model.parameters) && model.parameters.length) {
+      const form = el('div', null, 'ns-param-grid');
+      for (const p of model.parameters) {
+        const currentVal = overrides[p.id] ?? p.value;
+        const card = el('label', null, 'ns-param-control');
+        const top = el('div', null, 'ns-param-label');
+        const valTag = el('code', `${nf(currentVal)}${p.unit && p.unit !== '1' ? ' ' + p.unit : ''}`);
+        top.append(el('span', p.label || p.id), valTag);
+        card.append(top);
+
+        const hasRange = Number.isFinite(p.min) && Number.isFinite(p.max) && p.max > p.min;
+        if (hasRange) {
+          const slider = el('input');
+          slider.type = 'range';
+          slider.min = String(p.min);
+          slider.max = String(p.max);
+          slider.step = String(Number(((p.max - p.min) / 100).toPrecision(3)) || 'any');
+          slider.value = String(currentVal);
+          slider.setAttribute('aria-label', p.label || p.id);
+          slider.oninput = () => {
+            valTag.textContent = `${nf(slider.valueAsNumber)}${p.unit && p.unit !== '1' ? ' ' + p.unit : ''}`;
+          };
+          slider.onchange = () => {
+            const nextOverrides = {...(entry.numericalOverrides || {}), [p.id]: slider.valueAsNumber};
+            const check = evaluate(model, nextOverrides);
+            if (check.ok) {
+              entry.numericalOverrides = nextOverrides;
+              onParameterChange?.(nextOverrides);
+              draw();
+            }
+          };
+          card.append(slider);
+        } else {
+          const num = el('input');
+          num.type = 'number';
+          num.step = 'any';
+          num.value = String(currentVal);
+          num.onchange = () => {
+            if (!Number.isFinite(num.valueAsNumber)) return;
+            const nextOverrides = {...(entry.numericalOverrides || {}), [p.id]: num.valueAsNumber};
+            const check = evaluate(model, nextOverrides);
+            if (check.ok) {
+              entry.numericalOverrides = nextOverrides;
+              onParameterChange?.(nextOverrides);
+              draw();
+            }
+          };
+          card.append(num);
+        }
+        form.append(card);
+      }
+      if (Object.keys(overrides).length > 0) {
+        const resetBtn = button(
+          '恢复模型初值',
+          () => {
+            entry.numericalOverrides = {};
+            onParameterChange?.({});
+            draw();
+          },
+          'mini',
+        );
+        form.append(resetBtn);
+      }
+      host.append(form);
+    }
+
+    const units = new Set(run.columns.slice(1).map((c) => c.unit));
+    if (units.size <= 1) {
+      host.append(renderMultiSeriesChart(run));
+    } else {
+      const sel = el('select', null, 'ns-series-select');
+      for (const col of run.columns.slice(1)) {
+        const opt = el('option', `${col.label || col.id} [${col.unit}]`);
+        opt.value = col.id;
+        sel.append(opt);
+      }
+      const chartHost = el('div');
+      const redrawSeries = () => chartHost.replaceChildren(renderMultiSeriesChart(run, [sel.value]));
+      sel.onchange = redrawSeries;
+      redrawSeries();
+      host.append(sel, chartHost);
+    }
+
+    if (run.checks?.length) {
+      const checksWrap = el('div', null, 'ns-checks');
+      for (const c of run.checks) {
+        const row = el('div', null, 'ns-check-row ' + (c.passed ? 'is-pass' : 'is-fail'));
+        row.append(
+          el('span', c.passed ? '✓ 检验通过' : '✕ 检验未过', 'ns-check-pill'),
+          el('strong', c.label),
+          el('small', c.detail),
+        );
+        checksWrap.append(row);
+      }
+      host.append(checksWrap);
+    }
+  }
+  draw();
+  return host;
+}
+
+export function renderDiscoveryTurn(
+  entry,
+  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange},
+) {
+  const turn = entry.discovery;
+  const block = el('section', null, 'discovery-turn ns-turn-card');
+
+  // Turn Header
+  const head = el('header', null, 'ns-turn-head');
+  const titleRow = el('div', null, 'ns-turn-title-row');
+  if (entry.stateId) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
+  titleRow.append(el('h2', turn.title));
+  head.append(titleRow, el('p', turn.summary, 'ns-turn-summary'));
+
+  if (Array.isArray(entry.prunedStates) && entry.prunedStates.length) {
+    const prunedBar = el('div', null, 'ns-pruned-callout');
+    prunedBar.append(
+      el('span', `✂ 本轮证伪剪枝 ${entry.prunedStates.length} 条冲突分支：`, 'ns-pruned-label'),
+    );
+    for (const ps of entry.prunedStates) {
+      const b = button(
+        `${ps.id} · ${ps.shortTitle || ps.title}`,
+        () => selectPrunedState?.(ps.id),
+        'ns-pruned-pill',
+      );
+      b.title = ps.diagnosis || '点击在状态搜索树与符号库中查看冲突证明';
+      prunedBar.append(b);
+    }
+    head.append(prunedBar);
+  }
+  block.append(head);
+
+  // Stage 1: Data Grounding
+  const stage1 = el('section', null, 'ns-stage');
+  const s1Head = el('div', null, 'ns-stage-head');
+  s1Head.append(el('span', '01', 'ns-step-num'), el('h3', '数据接地 · Data Grounding'));
+  stage1.append(s1Head);
+
+  const submitted = entry.submittedEvidence || [];
+  const observations = turn.observations || [];
+  const seenGroundedPreds = new Set();
+  const groundedFacts = [];
+  for (const gf of turn.groundedFacts || []) {
+    const key = String(gf?.predicate || '').trim();
+    if (!key || seenGroundedPreds.has(key)) continue;
+    seenGroundedPreds.add(key);
+    groundedFacts.push(gf);
+  }
+
+  if (!submitted.length && !observations.length && !groundedFacts.length) {
+    stage1.append(el('p', '沿用已接地观测约束基线，本轮聚焦假说形式化与一致性推演。', 'ns-muted-note'));
+  } else {
+    for (const item of [...submitted, ...observations]) {
+      if (item?.title && item?.text) stage1.append(renderDiscoveryEvidence(item));
+    }
+    if (groundedFacts.length) {
+      const codeBox = el('div', null, 'ns-code-list');
+      for (const gf of groundedFacts) {
+        if (!gf?.predicate) continue;
+        const row = el('div', null, 'ns-clause-row is-grounded');
+        row.append(
+          el('span', '+ 新增接地', 'ns-diff-tag is-add'),
+          el('code', gf.predicate, 'ns-prolog-code'),
+        );
+        if (gf.label) row.append(el('small', gf.label, 'ns-clause-note'));
+        codeBox.append(row);
+      }
+      stage1.append(codeBox);
+    }
+  }
+  block.append(stage1);
+
+  // Stage 2: Abduction & Symbolic Patch
+  const stage2 = el('section', null, 'ns-stage');
+  const s2Head = el('div', null, 'ns-stage-head');
+  s2Head.append(el('span', '02', 'ns-step-num'), el('h3', '假说与符号知识修改 · Abduction & Symbolic Patch'));
+  stage2.append(s2Head);
+
+  for (const hypothesis of turn.hypotheses || []) {
+    const verdict = VERDICT_META[hypothesis.status] || VERDICT_META.proposed;
+    const card = el('article', null, `discovery-hypothesis ${verdict.cls}`);
+    const heading = el('header');
+    heading.append(
+      el('h4', hypothesis.label),
+      el('span', verdict.label, `discovery-verdict ${verdict.cls}`),
+    );
+    card.append(heading, el('p', hypothesis.mechanism));
+    const dl = el('dl');
+    for (const [label, text] of [
+      ['可区分预言', hypothesis.prediction],
+      ['检验判据', hypothesis.test],
+    ]) {
+      if (text) dl.append(el('dt', label), el('dd', text));
+    }
+    card.append(dl);
+
+    if (hypothesis.prologRule || hypothesis.conflictRule) {
+      const diffWrap = el('div', null, 'ns-code-list');
+      if (hypothesis.prologRule) {
+        const rRow = el('div', null, 'ns-clause-row');
+        rRow.append(
+          el('span', hypothesis.status === 'falsified' ? '✂ Pruned' : '+ Added', 'ns-diff-tag ' + (hypothesis.status === 'falsified' ? 'is-prune' : 'is-add')),
+          el('code', hypothesis.prologRule, 'ns-prolog-code'),
+        );
+        diffWrap.append(rRow);
+      }
+      if (hypothesis.conflictRule) {
+        const cRow = el('div', null, 'ns-clause-row');
+        cRow.append(
+          el('span', '! Conflict', 'ns-diff-tag is-prune'),
+          el('code', hypothesis.conflictRule, 'ns-prolog-code'),
+        );
+        diffWrap.append(cRow);
+      }
+      card.append(diffWrap);
+    }
+    stage2.append(card);
+  }
+
+  const patches = turn.rulePatches || [];
+  const diffFallback = !patches.length && entry.clauseDiff
+    ? [
+        ...(entry.clauseDiff.added || []).slice(0, 4).map((c) => ({action: 'add', label: c.label, prologRule: c.code})),
+        ...(entry.clauseDiff.modified || []).slice(0, 4).map((c) => ({action: 'modify', label: c.label, prologRule: c.code})),
+      ]
+    : patches;
+  if (diffFallback.length) {
+    const patchBox = el('div', null, 'ns-patch-box');
+    patchBox.append(el('div', '符号知识库子句变更 (Prolog Diff)', 'ns-subhead'));
+    for (const p of diffFallback) {
+      const isMod = p.action === 'modify';
+      const row = el('div', null, 'ns-clause-row');
+      row.append(
+        el('span', isMod ? '~ Modified' : '+ Added', 'ns-diff-tag ' + (isMod ? 'is-mod' : 'is-add')),
+        el('code', p.prologRule, 'ns-prolog-code'),
+      );
+      if (p.label) row.append(el('small', p.label, 'ns-clause-note'));
+      patchBox.append(row);
+    }
+    stage2.append(patchBox);
+  }
+  block.append(stage2);
+
+  // Stage 3: Dual-Engine Verification (Scryer Prolog WASM + Numerical Kernel)
+  const stage3 = el('section', null, 'ns-stage');
+  const s3Head = el('div', null, 'ns-stage-head');
+  s3Head.append(el('span', '03', 'ns-step-num'), el('h3', '双引擎验证 · Scryer Prolog + 数值计算核'));
+  stage3.append(s3Head);
+
+  const verif = entry.prologVerification || fallbackSymbolicSummary([]);
+  const symBox = el('div', null, 'ns-symbolic-box');
+  const symTop = el('div', null, 'ns-symbolic-top');
+
+  let badgeText = '✓ 公理一致性校验通过';
+  let badgeCls = 'is-pass';
+  if (verif.ok === false && verif.error) {
+    badgeText = '✕ 符号校验失败 · ' + verif.error;
+    badgeCls = 'is-fail';
+  } else if (verif.conflicts?.length) {
+    badgeText = `✕ 检测到 ${verif.conflicts.length} 项逻辑冲突 (integrity_conflict)`;
+    badgeCls = 'is-fail';
+  } else if (verif.verified?.length) {
+    badgeText = '✓ 实证发现闭环已证明 (empirically_verified)';
+    badgeCls = 'is-verified';
+  } else if (verif.predictions?.length) {
+    badgeText = '✓ 定量可检验预言已导出 (testable_prediction)';
+    badgeCls = 'is-pass';
+  } else if (verif.explanations?.length) {
+    badgeText = '✓ 异常解释路径无矛盾通过 (explains_anomaly)';
+    badgeCls = 'is-pass';
+  }
+
+  symTop.append(
+    el('span', `${verif.engine || 'Scryer Prolog (WASM)'} · ${badgeText}`, `ns-prolog-badge ${badgeCls}`),
+    el(
+      'span',
+      `${verif.clauseCount || 0} 子句${Number.isFinite(verif.elapsedMs) && verif.elapsedMs > 0 ? ` · ${verif.elapsedMs.toFixed ? verif.elapsedMs.toFixed(1) : verif.elapsedMs} ms` : ''}`,
+      'ns-engine-meta',
+    ),
+  );
+  symBox.append(symTop);
+
+  const proofLines = [];
+  for (const c of verif.conflicts || []) {
+    proofLines.push(`integrity_conflict(${c.conflictType}, ${c.detail})`);
+  }
+  for (const ps of entry.prunedStates || []) {
+    for (const c of ps.prolog?.conflicts || []) {
+      proofLines.push(`[已剪枝 ${ps.id}] integrity_conflict(${c.conflictType}, ${c.detail})`);
+    }
+  }
+  for (const ex of verif.explanations || []) {
+    proofLines.push(`explains_anomaly(${ex.target}, ${ex.by})`);
+  }
+  for (const pr of verif.predictions || []) {
+    proofLines.push(`testable_prediction(${pr.body}, ${pr.lon}, ±${pr.tol}, mag=${pr.mag}, disk=${pr.disk})`);
+  }
+  for (const vf of verif.verified || []) {
+    proofLines.push(`empirically_verified(${vf.body}, ${vf.match})`);
+  }
+  for (const ep of verif.explainedPhenomena || []) {
+    proofLines.push(`explained_phenomenon(${ep.phenomenon}, ${ep.by})`);
+  }
+  if (proofLines.length) {
+    const proofList = el('div', null, 'ns-proof-list');
+    for (const line of proofLines.slice(0, 6)) {
+      proofList.append(el('code', line, 'ns-proof-line'));
+    }
+    symBox.append(proofList);
+  }
+
+  const symActions = el('div', null, 'ns-sym-actions');
+  if (inspectLogic) {
+    symActions.append(button('在符号知识库中查验', inspectLogic, 'tool-btn'));
+  }
+  if (inspectTree) {
+    symActions.append(button('查看状态搜索树', inspectTree, 'tool-btn'));
+  }
+  if (inspect) {
+    symActions.append(button('定位本轮知识网络', inspect, 'tool-btn'));
+  }
+  symBox.append(symActions);
+  stage3.append(symBox);
+
+  if (turn.numericalModel) {
+    stage3.append(renderNumericalKernel(entry, turn.numericalModel, onNumericalChange));
+  }
+  block.append(stage3);
+
+  // Stage 4: Next Step Suggestions
+  if (canContinue && Array.isArray(turn.next) && turn.next.length) {
+    const stage4 = el('section', null, 'ns-stage discovery-next');
+    const s4Head = el('div', null, 'ns-stage-head');
+    s4Head.append(el('span', '04', 'ns-step-num'), el('h3', '下一步探索建议'));
+    stage4.append(s4Head);
+
+    const grid = el('div', null, 'ns-next-grid');
+    for (const suggestion of turn.next) {
+      const row = el('div', null, 'discovery-next-row ns-next-card');
+      const topRow = el('div', null, 'ns-next-top');
+      topRow.append(
+        el('span', suggestion.kind === 'observation' ? '📊 补充观测' : '🧠 检验假说', 'ns-next-kind'),
+        button(suggestion.label, () => useSuggestion?.(suggestion), 'ns-next-fill'),
+      );
+      if (submitSuggestion) {
+        topRow.append(button('直接推演 →', () => submitSuggestion(suggestion), 'ns-next-send'));
+      }
+      row.append(topRow, el('p', suggestion.reason));
+      grid.append(row);
+    }
+    stage4.append(grid);
+    block.append(stage4);
+  }
+
+  return block;
+}

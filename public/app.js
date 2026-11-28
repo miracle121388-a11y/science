@@ -14,19 +14,21 @@ import {
   readArchive,
 } from './discovery.js';
 import {mountCasebook} from './casebook.js';
-let plutoCase = {states: []};
-async function loadReference() {
-  if (!plutoCase.states.length) plutoCase = (await import('./pluto-case.js')).plutoCase;
-}
+import {renderCaseReplay} from './case-replay.js';
 import {
-  atlas,
-  switchTab,
-  fresh,
-  takeContext,
-  graphEditor,
-  activeTab,
-  focusGraphNode,
-} from './atlas.js';
+  appendDiscoveryState,
+  discoverySnapshot,
+  evolveDiscoveryTurn,
+  forkCaseToDiscovery,
+  phenomenon,
+  renderDiscoveryBrief,
+  renderDiscoveryEvidence,
+  renderDiscoveryTurn,
+  renderEvidenceChoices,
+  seedDiscoveryState,
+  verifyDiscoveryClauses,
+} from './live-discovery.js';
+import {atlas, fresh, takeContext, graphEditor, focusGraphNode} from './atlas.js';
 import {job, library, cloudUI} from './workspace.js';
 import {loadSessions, saveSession} from './db.js';
 import {el, button, dialog, notify, download} from './ui.js';
@@ -41,17 +43,32 @@ let active = null;
 let capabilities = {};
 const outlines = new Map();
 let bookView, bookKey, bookSession, bookMemory;
-const allStates = (s) => statesOf(s, plutoCase.states);
-const stateOf = (s) => currentState(s, plutoCase.states);
+const referenceLoaders = new Map([
+  ['pluto', async () => (await import('./pluto-case.js')).plutoCase],
+  ['uranus', async () => (await import('./uranus-case.js')).uranusCase],
+  ['neptune', async () => (await import('./neptune-case.js')).neptuneCase],
+  ['neptune-lab', async () => ({title: '海王星发现 · 交互式工作台'})],
+]);
+const referenceCases = new Map();
+async function loadReference(id) {
+  if (!referenceCases.has(id)) referenceCases.set(id, await referenceLoaders.get(id)());
+  return referenceCases.get(id);
+}
+const referenceOf = (session) => referenceCases.get(session?.reference);
+const referenceStates = (session) => referenceOf(session)?.states || [];
+const isDiscovery = (s) => Boolean(s && (s.reference === 'neptune-lab' || s.mode === 'discovery'));
+const allStates = (s) => statesOf(s, referenceStates(s));
+const stateOf = (s) => currentState(s, referenceStates(s));
 function page(s) {
   if (s?.build) return 'build';
   if (!s || (!s.savedGraph && !allStates(s).length && !s.messages.length)) return 'start';
-  return activeTab() === 'chat' ||
-    (!s.savedGraph && !allStates(s).length && !s.messages.some((m) => m.result))
-    ? 'chat'
-    : 'case';
+  return 'active';
 }
 const here = () => byId.get(active);
+const walkthroughSession = (id) =>
+  [...byId.values()]
+    .filter((s) => s.reference === id && s.walkthrough)
+    .sort((a, b) => b.updated - a.updated)[0];
 function create() {
   const s = {
     id: crypto.randomUUID(),
@@ -72,9 +89,10 @@ function persist(s) {
 let selectionRevision = 0;
 async function select(s) {
   const revision = ++selectionRevision;
-  if (s?.reference === 'pluto' || s?.caseSource?.isReference) {
+  const referenceId = s?.reference || (s?.caseSource?.isReference ? 'pluto' : null);
+  if (referenceId) {
     try {
-      await loadReference();
+      await loadReference(referenceId);
     } catch {
       notify('案例载入失败，请重试。');
       return;
@@ -85,10 +103,10 @@ async function select(s) {
     let parent = null;
     for (const m of s.messages.filter((m) => m.result)) {
       m.entryId ||= crypto.randomUUID();
-      parent = resultState(s, plutoCase.states, m, parent).id;
+      parent = resultState(s, referenceStates(s), m, parent).id;
     }
     if (s.savedGraph)
-      appendState(s, plutoCase.states, {
+      appendState(s, referenceStates(s), {
         parent,
         title: s.title,
         graph: s.savedGraph,
@@ -97,13 +115,15 @@ async function select(s) {
     persist(s);
   }
   active = s?.id || null;
-  fresh(!(s?.savedGraph || allStates(s).length || s?.messages?.some((m) => m.result)));
-  history.replaceState(null, '', s ? '#' + s.id : location.pathname);
+  fresh();
+  const caseQuery = s?.reference ? '?case=' + s.reference : '';
+  history.replaceState(null, '', location.pathname + caseQuery + (s ? '#' + s.id : ''));
   $('#prompt').value = s?.draft || '';
   document.body.classList.remove('rail-open', 'files-open');
   document.querySelector('.scrim').hidden = true;
   render();
-  $('#messages').scrollTop = $('#messages').scrollHeight;
+  const stream = $('.agent-stream');
+  stream.scrollTop = s?.messages.length ? stream.scrollHeight : 0;
   if (
     s?.build &&
     ['known', 'hypothesis'].includes(s.build.step) &&
@@ -231,7 +251,6 @@ async function preview(s, f) {
               s.title = s.savedGraph.title;
               await persist(s);
               d.close();
-              fresh(false);
               select(s);
             } catch (e) {
               notify(e.message);
@@ -263,16 +282,50 @@ function render() {
   const screen = page(s);
   document.body.dataset.screen = screen;
   document.body.classList.toggle('in-session', !!messages.length || busy.has(active));
-  $('#sessionTitle').textContent = s?.title || '对话';
   $('#status').textContent = busy.has(active)
     ? '研究中'
     : messages.some((m) => m.result)
       ? '就绪'
       : '待运行';
-  $('#send').disabled = busy.has(active);
+  const live = isDiscovery(s);
+  const currentSt = stateOf(s);
+  const canForkCase = Boolean(
+    s &&
+      !live &&
+      !s.build &&
+      currentSt &&
+      (s.reference === 'neptune' || s.reference === 'pluto' || s.reference === 'uranus'),
+  );
+  const forkBtn = $('#forkStateBtn');
+  if (forkBtn) {
+    forkBtn.hidden = !canForkCase;
+    if (canForkCase) {
+      forkBtn.textContent = `从当前状态 (${currentSt.id}) 进入交互式推演`;
+      forkBtn.onclick = () => forkStateToWorkbench(s, currentSt);
+    }
+  }
+  $('#composer').classList.toggle('live-discovery', live);
+  $('#send').disabled = busy.has(active) || (live && !capabilities.configured);
+  drawDiscoveryRequest(s);
+  const evidenceChoices = $('#discoveryEvidence');
+  evidenceChoices.hidden = !live;
+  if (live)
+    renderEvidenceChoices(evidenceChoices, {
+      disabled: busy.has(active) || !capabilities.configured,
+      submit: (_item, promptText) => submitDiscovery(s, promptText),
+    });
   $('#sessions').replaceChildren();
-  const sessions = [...byId.values()].sort((a, b) => b.updated - a.updated);
-  if (!sessions.length) $('#sessions').append(el('p', '暂无会话', 'muted'));
+  const publicProjects = new Set();
+  for (const link of document.querySelectorAll('[data-reference]')) {
+    const project = walkthroughSession(link.dataset.reference);
+    if (project) publicProjects.add(project);
+    if (s && s === project) link.setAttribute('aria-current', 'true');
+    else link.removeAttribute('aria-current');
+  }
+  const sessions = [...byId.values()]
+    .filter((item) => !publicProjects.has(item))
+    .sort((a, b) => b.updated - a.updated);
+  if (!sessions.length) $('#sessions').append(el('p', '还没有个人或分支研究项目', 'muted'));
   for (const item of sessions) {
     const b = button(
       item.title,
@@ -280,18 +333,41 @@ function render() {
       'session-item' + (item === s ? ' current' : ''),
     );
     b.title = item.title;
+    if (item === s) b.setAttribute('aria-current', 'true');
     $('#sessions').append(b);
   }
+  const brief = $('#discoveryBrief');
+  brief.replaceChildren();
+  if (live)
+    brief.append(
+      renderDiscoveryBrief({
+        hasTurns: messages.some((message) => message.discovery),
+        busy: busy.has(active),
+        configured: capabilities.configured,
+        forkedFrom: s.forkedFrom,
+        currentState: currentSt,
+        openLogic: () => openCasebookTab('logic'),
+        openTree: () => openCasebookTab('history'),
+        restart: s.reference === 'neptune-lab' ? () => openWalkthrough('neptune-lab', null, true) : null,
+      }),
+    );
   const root = $('#messages');
   root.replaceChildren();
   for (const m of messages) {
     const group = el('div', null, 'turn ' + m.role);
-    if (m.role === 'user') group.append(el('p', m.content, 'question'));
-    else {
+    if (m.entryId) group.id = 'turn-' + m.entryId;
+    if (m.role === 'user') {
+      if (m.discoveryKind) {
+        const label = m.discoveryEvidence || m.discoveryKind === 'evidence' ? '实验资料接地' : '推演指令输入';
+        group.append(el('div', label, 'byline'));
+      }
+      group.append(el('p', m.content, 'question'));
+      if (m.discoveryEvidence) group.append(renderDiscoveryEvidence(m.discoveryEvidence));
+    } else {
       group.append(
         el(
           'div',
-          (m.provider === '本地计算' ? '计算内核' : '象理') + '  ·  ' + (m.provider || 'DeepSeek'),
+          (m.provider === '本地计算' ? '计算内核' : '象理 · 神经符号 Agent') + '  ·  ' + (m.provider || 'DeepSeek'),
           'byline',
         ),
       );
@@ -299,6 +375,45 @@ function render() {
         group.append(el('p', m.error, 'error'));
         if (m.retry && !busy.has(s.id)) group.append(button('重试', () => run(s, m.retry, m)));
       }
+      if (m.discovery)
+        group.append(
+          renderDiscoveryTurn(m, {
+            canContinue: !busy.has(active) && s.selectedState === m.stateId,
+            inspect: () => {
+              selectDiscoveryState(s, m.stateId);
+              showGraph();
+            },
+            inspectLogic: () => {
+              selectDiscoveryState(s, m.stateId);
+              openCasebookTab('logic');
+            },
+            inspectTree: () => {
+              selectDiscoveryState(s, m.stateId);
+              openCasebookTab('history');
+            },
+            selectPrunedState: (prunedId) => {
+              selectDiscoveryState(s, prunedId);
+              openCasebookTab('history');
+            },
+            onNumericalChange: () => {
+              persist(s);
+            },
+            useSuggestion: (suggestion) => {
+              s.discoverySuggestion = suggestion;
+              s.draft = suggestion.prompt || '';
+              $('#prompt').value = s.draft;
+              drawDiscoveryRequest(s);
+              $('#prompt').focus();
+            },
+            submitSuggestion:
+              !busy.has(active) && capabilities.configured
+                ? (suggestion) => {
+                    s.discoverySuggestion = suggestion;
+                    submitDiscovery(s, suggestion.prompt || suggestion.label);
+                  }
+                : null,
+          }),
+        );
       if (m.plan) {
         const p = m.plan;
         group.append(el('h2', p.title || '研究计划'));
@@ -329,7 +444,7 @@ function render() {
                 if (origin)
                   resultState(
                     s,
-                    plutoCase.states,
+                    referenceStates(s),
                     {
                       ...m,
                       result: {
@@ -344,7 +459,7 @@ function render() {
               }
               persist(s);
               filePanel(s);
-              atlas(s, persist, stateOf(s));
+              atlas(s, persist, stateOf(s), showSymbolNode);
               drawCasebook(s);
             }),
           );
@@ -352,14 +467,7 @@ function render() {
           group.append(el('p', '此结果格式无法展示：' + e.message, 'error'));
         }
         group.append(
-          button(
-            '查看知识图',
-            () => {
-              switchTab('graph');
-              $('#graphSpace').scrollIntoView({block: 'start'});
-            },
-            'primary-btn',
-          ),
+          button('查看知识图', showGraph, 'primary-btn'),
           button('下载交互报告', () => exportFile(m, 'html')),
           button('导出笔记本', () => exportFile(m, 'ipynb')),
         );
@@ -394,7 +502,7 @@ function render() {
     root.append(group);
   }
   if (busy.has(active)) {
-    const task = el('p', '正在等待 DeepSeek…', 'pending');
+    const task = el('p', live ? 'Agent 正在分析本轮输入…' : '正在等待 DeepSeek…', 'pending');
     task.setAttribute('role', 'status');
     root.append(task);
   }
@@ -402,59 +510,94 @@ function render() {
   $('#startFiles').replaceChildren(
     ...(s?.files || []).map((f) => button(f.name, () => preview(s, f), 'mini')),
   );
-  atlas(s, persist, stateOf(s));
+  atlas(s, persist, stateOf(s), showSymbolNode);
   if (screen === 'build') drawDraft(s);
   if (screen === 'start') $('#prompt').placeholder = '例如：摆长变化时，单摆的周期如何改变？';
+  else if (live) $('#prompt').placeholder = '描述你的观测、提出假说，或就已有资料提问。';
   else $('#prompt').placeholder = '继续提问、补充证据，或尝试另一个解释…';
   drawCasebook(s);
-  if (!messages.length && screen === 'chat')
-    root.append(
-      el(
-        'p',
-        s?.reference === 'pluto'
-          ? '这个案例的每轮判词和逻辑知识库都在知识图的推演历程中。'
-          : '在下方输入要研究的问题。',
-        'record-empty',
-      ),
-    );
+  if (!messages.length && !stateOf(s) && screen === 'active')
+    root.append(el('p', '在下方输入要研究的问题。', 'record-empty'));
+}
+function showSymbolNode(node, inspect) {
+  bookView?.revealNode(node, inspect);
+  if (node) $('#caseSummary').scrollIntoView({block: 'nearest'});
+}
+function openCasebookTab(panel) {
+  bookMemory ||= {};
+  bookMemory.panel = panel;
+  bookKey = null;
+  drawCasebook(here());
+  $('#caseSummary')?.scrollIntoView({block: 'nearest'});
+}
+async function forkStateToWorkbench(sourceSession, targetState) {
+  if (!sourceSession || !targetState) return;
+  const refCase = referenceOf(sourceSession);
+  const forked = forkCaseToDiscovery(refCase, allStates(sourceSession), targetState.id);
+  const copy = create();
+  copy.mode = 'discovery';
+  copy.title = forked.title;
+  copy.phenomenon = forked.phenomenon;
+  copy.states = forked.states;
+  copy.selectedState = forked.selectedState;
+  copy.seedEvidence = forked.groundedEvidence;
+  copy.forkedFrom = {
+    reference: sourceSession.reference,
+    stateId: targetState.id,
+    stateTitle: targetState.title,
+    sourceTitle: refCase?.title || sourceSession.title,
+  };
+  await persist(copy);
+  await select(copy);
+  scrollToAgentStart();
+  notify(`已从状态 ${targetState.id} 创建交互式推演项目`);
+}
+function showGraph() {
+  $('#graphSpace').scrollIntoView({block: 'nearest'});
+}
+function scrollToAgentStart() {
+  $('.agent-stream').scrollTop = 0;
+  window.scrollTo(0, 0);
 }
 function drawCasebook(s) {
   const states = allStates(s),
     selected = stateOf(s),
-    host = $('#caseSummary');
+    host = $('#caseSummary'),
+    replayHost = $('#caseAssessment');
   if (bookSession !== s?.id) {
     bookSession = s?.id;
     bookMemory = {};
   }
-  const newKey = s?.id + ':' + selected?.id + ':' + states.length;
+  const newKey = JSON.stringify([s?.id, selected?.id, states.length, !!s?.build, selected?.predicates?.length]);
   if (bookKey === newKey) return;
   bookKey = newKey;
   bookView?.destroy();
   bookView = null;
+  bookMemory.activeNode = null;
   host.replaceChildren();
+  replayHost.replaceChildren();
+  replayHost.hidden = false;
+  $('#caseEmpty').hidden = !!selected;
   if (!selected) {
     for (const b of document.querySelectorAll('[data-case-export]')) b.remove();
     return;
   }
-  const ref =
-    s.reference === 'pluto' ||
-    (s.caseSource?.isReference && s.caseSource.sourceUrl === plutoCase.sourceUrl);
-  const isExample = ref && plutoCase.states.some((st) => st.id === selected.id);
+  const plutoCase = referenceCases.get('pluto');
+  const isPluto = s.reference === 'pluto' ||
+    (s.caseSource?.isReference && plutoCase?.sourceUrl && s.caseSource.sourceUrl === plutoCase.sourceUrl);
+  const reference = isDiscovery(s) ? null : referenceOf(s);
+  const curated = isPluto ? plutoCase : reference?.isReference ? reference : null;
+  const isExample = curated?.states.some((st) => st.id === selected.id);
+  const source = curated || s.caseSource || {};
   const archiveOpts = {
-    ...s.caseSource,
+    ...source,
     title: s.title,
     states,
     index: states.indexOf(selected),
-    ...(ref
-      ? {
-          sourceTitle: plutoCase.sourceTitle,
-          sourceUrl: plutoCase.sourceUrl,
-          scienceNote: plutoCase.scienceNote,
-          scienceSourceUrl: plutoCase.scienceSourceUrl,
-          isReference: true,
-          referenceStateIds: plutoCase.states.map((st) => st.id),
-        }
-      : {}),
+    ...(curated && {
+      isReference: true,
+      referenceStateIds: curated.states.map((st) => st.id),
+    }),
   };
   const actions = document.querySelector('.graph-options div');
   for (const b of actions.querySelectorAll('[data-case-export]')) b.remove();
@@ -484,14 +627,50 @@ function drawCasebook(s) {
     S12: '巡天方案把预测变成了观测任务：比较不同日期的底片，寻找移动天体。',
     S13: '观测确认了冥王星的存在。后来的质量测量表明，它的引力不足以解释这组轨道残差。',
   };
-  const line = (isExample ? notes[selected.id] : null) || selected.assessment || selected.diagnosis;
-  const overview = el('div');
-  if (line) overview.append(el('p', String(line).split('\n')[0].slice(0, 230)));
-  if (!ref && selected.nextAction)
-    overview.append(el('p', '下一步可做：' + selected.nextAction, 'next-observation'));
-  section.append(overview);
+  const selectStep = s.build ? undefined : async (state, panel, focusId) => {
+    if (s.selectedState !== state.id) {
+      s.selectedState = state.id;
+      render();
+      persist(s);
+    }
+    if (panel === 'logic') {
+      if (focusId) focusGraphNode(focusId);
+      else bookView.showLogic();
+    } else if (panel === 'graph') {
+      if (focusId) focusGraphNode(focusId, false);
+      else showGraph();
+    } else if (matchMedia('(min-width: 1024px)').matches) {
+      replayHost.querySelector('[aria-current="step"]').scrollIntoView({block: 'nearest'});
+    }
+  };
+  const live = isDiscovery(s);
+  replayHost.hidden = live;
+  if (!live && !s.build && (s.reference === 'neptune' || s.reference === 'pluto' || s.reference === 'uranus')) {
+    const forkBanner = el('div', null, 'case-fork-banner');
+    const info = el('div', null, 'case-fork-info');
+    info.append(
+      el('strong', `当前选中状态：${selected.id} · ${selected.title}`),
+      el(
+        'span',
+        `已继承 ${selected.predicates?.length || 0} 条 Prolog 子句 · ${selected.graph?.nodes?.length || 0} 个图谱节点`,
+      ),
+    );
+    const cta = button(
+      `从当前状态 (${selected.id}) 进入交互式推演`,
+      () => forkStateToWorkbench(s, selected),
+      'fork-banner-btn',
+    );
+    forkBanner.append(info, cta);
+    replayHost.append(forkBanner);
+  }
+  const assessmentHost = live ? replayHost : renderCaseReplay(replayHost, {
+    states,
+    selected,
+    notes: isPluto ? notes : {},
+    onSelect: selectStep,
+  });
   if (
-    !ref &&
+    !isExample &&
     selected.entryId &&
     selected.build?.routes?.length > 1 &&
     states.some((st) => st.id === selected.build.knownState)
@@ -511,50 +690,44 @@ function drawCasebook(s) {
           s.build = comparisonDraft(selected.build, selected.id);
           await persist(s);
           render();
-          window.scrollTo(0, 0);
+          scrollToAgentStart();
         },
         'build-back',
       ),
     );
   }
-  if (isExample && selected.id === 'S13')
+  if (isPluto && selected.id === 'S13')
     section.append(button('开始我的研究', () => $('#newSession').click(), 'build-back'));
-  const book = el('div');
-  host.append(section, book);
-  bookView = mountCasebook(book, {
+  if (section.childElementCount) assessmentHost.append(section);
+  bookView = mountCasebook(host, {
+    assessmentHost,
     memory: bookMemory,
-    onShowGraph: () => $('#graphSpace').scrollIntoView({block: 'start'}),
     states,
     index: states.indexOf(selected),
-    isReference: ref && plutoCase.states.some((st) => st.id === selected.id),
-    sourceUrl: ref ? plutoCase.sourceUrl : s.caseSource?.sourceUrl,
-    sourceTitle: ref ? '打开原始案例' : s.caseSource?.sourceTitle,
-    sourceNote: ref ? plutoCase.scienceNote : s.caseSource?.scienceNote,
-    scienceSourceUrl: ref ? plutoCase.scienceSourceUrl : s.caseSource?.scienceSourceUrl,
-    walkthroughPath: ref ? ['S0', 'S6', 'S10', 'S12', 'S13'] : undefined,
-    onSelectState: async (i) => {
-      s.selectedState = states[i].id;
-      await persist(s);
-      switchTab('graph');
-      render();
-    },
+    isReference: curated ? isExample : source.isReference === true,
+    sourceUrl: source.sourceUrl,
+    sourceTitle: isPluto ? '打开原始案例' : source.sourceTitle,
+    sourceNote: source.scienceNote,
+    scienceSourceUrl: source.scienceSourceUrl,
+    walkthroughPath: isPluto ? ['S0', 'S6', 'S10', 'S12', 'S13'] : curated?.walkthroughPath,
+    onSelectState: live ? (i) => selectDiscoveryState(s, states[i].id) : selectStep && ((i) => selectStep(states[i])),
     onFocusNode: focusGraphNode,
-    onBranch: (i) => branchFrom(s, states[i]),
+    onBranch: s.build || live ? undefined : (i) => branchFrom(s, states[i]),
   });
 }
 async function branchFrom(s, base) {
   if (busy.has(s.id)) return notify('请等待当前推演完成。');
   const old = base.build || {};
   s.build = {
-    ...newDraft(old.question || (s.reference === 'pluto' ? plutoCase.question : s.title), base.id),
-    known: old.known ?? (s.reference === 'pluto' ? base.assessment : ''),
+    ...newDraft(old.question || referenceOf(s)?.question || s.title, base.id),
+    known: old.known ?? (s.reference ? base.assessment : ''),
     criterion: old.criterion || '',
     step: 'known',
   };
   s.selectedState = base.id;
   await persist(s);
   render();
-  window.scrollTo(0, 0);
+  scrollToAgentStart();
 }
 async function suggest(s, force = false) {
   const d = s.build;
@@ -637,7 +810,7 @@ function drawDraft(s) {
     onSuggest: () => suggest(s, true),
     onNext: async () => {
       if (!d.question.trim()) return notify('先写下要研究的问题。');
-      confirmKnown(s, plutoCase.states);
+      confirmKnown(s, referenceStates(s));
       d.step = 'hypothesis';
       d.error = '';
       await persist(s);
@@ -688,7 +861,7 @@ function beginDraft(text) {
   $('#prompt').value = '';
   persist(s);
   render();
-  window.scrollTo(0, 0);
+  scrollToAgentStart();
   suggest(s);
 }
 function completeDraft(s) {
@@ -699,7 +872,7 @@ function completeDraft(s) {
     render();
     return;
   }
-  startVersions(s, plutoCase.states);
+  startVersions(s, referenceStates(s));
   const parent = d.hypothesisState;
   const plan = {
     title: d.question,
@@ -724,7 +897,7 @@ function completeDraft(s) {
       !d.edited.hypothesis && !d.edited.criterion ? d.routes?.[d.choice]?.need : undefined,
     alternativeExplanations: d.routes?.filter((_, i) => i !== d.choice).map((r) => r.hypothesis),
     priorAssessment: allStates(s).find((st) => st.id === d.parent)?.assessment,
-    source: s.reference === 'pluto' ? plutoCase.sourceUrl : undefined,
+    source: referenceOf(s)?.sourceUrl,
   };
   d.step = 'running';
   d.error = '';
@@ -806,12 +979,12 @@ async function run(s, opts, retry) {
   s.pending = opts;
   await persist(s);
   render();
-  $('#messages').scrollTop = $('#messages').scrollHeight;
+  $('.agent-stream').scrollTop = $('.agent-stream').scrollHeight;
   try {
     const files = s.files.slice(-12),
       pics = files.filter((f) => f.data);
     if (pics.length > 2) throw Error('每次模型请求最多分析两张图像，请移除其余图像后重试。');
-    const history = s.messages.map((m) => ({
+    const history = opts.phase === 'discovery' ? [] : s.messages.map((m) => ({
       role: m.role,
       content: m.content || JSON.stringify(m.result || m.plan || ''),
     }));
@@ -819,7 +992,7 @@ async function run(s, opts, retry) {
     const body = {
       ...opts,
       history,
-      files: files.map((f) => ({name: f.name, text: f.text})),
+      files: opts.phase === 'discovery' ? [] : files.map((f) => ({name: f.name, text: f.text})),
       images: pics.map((f) => f.data),
     };
     const response = opts.jobId
@@ -835,14 +1008,41 @@ async function run(s, opts, retry) {
       prompt: opts.prompt,
       depth: opts.depth,
     };
+    if (response.discovery) {
+      const mergedEvidence = [...(opts.context?.evidence || [])];
+      for (const obs of response.discovery.observations || []) {
+        if (obs?.id && !mergedEvidence.some((x) => x.id === obs.id)) mergedEvidence.push(obs);
+      }
+      entry.context = {...opts.context, evidence: mergedEvidence};
+      entry.submittedEvidence = opts.submittedItem ? [opts.submittedItem] : [];
+      const parentState = allStates(s).find((st) => st.id === opts.parentId) || stateOf(s);
+      const evolved = await evolveDiscoveryTurn({
+        session: s,
+        referenceStates: referenceStates(s),
+        turn: response.discovery,
+        evidence: mergedEvidence,
+        parentState,
+        entryId: entry.entryId,
+      });
+      entry.stateId = evolved.trunkState.id;
+      entry.prunedStates = evolved.prunedStates.map((ps) => ({
+        id: ps.id,
+        title: ps.title,
+        shortTitle: ps.shortTitle,
+        q: ps.q,
+        diagnosis: ps.diagnosis,
+        prolog: ps.prolog,
+      }));
+      entry.prologVerification = evolved.prologVerification;
+      entry.clauseDiff = evolved.clauseDiff;
+    }
     s.messages.push(entry);
     if (response.result) {
       if (opts.guided || opts.parentId) {
-        const completed = resultState(s, plutoCase.states, entry, opts.parentId);
-        if (opts.guided) compareInvestigations(s, plutoCase.states, completed);
+        const completed = resultState(s, referenceStates(s), entry, opts.parentId);
+        if (opts.guided) compareInvestigations(s, referenceStates(s), completed);
         if (opts.guided) delete s.build;
       }
-      if (active === s.id) switchTab('graph');
     }
     if (response.result && s.savedGraph) {
       s.priorDiagrams = [...(s.priorDiagrams || []), s.savedGraph];
@@ -867,10 +1067,91 @@ async function run(s, opts, retry) {
     if (active === s.id) {
       render();
       const last = $('#messages').lastElementChild;
-      if (page(s) === 'chat') last?.scrollIntoView({block: 'start'});
-      else window.scrollTo(0, 0);
+      if (page(s) === 'active') last?.scrollIntoView({block: 'start'});
+      else scrollToAgentStart();
     } else render();
   }
+}
+function drawDiscoveryRequest(session) {
+  const hint = $('#discoveryRequest');
+  const suggestion = isDiscovery(session) && session.discoverySuggestion;
+  hint.textContent = suggestion ? `当前推演目标：${suggestion.label}` : '';
+}
+function selectDiscoveryState(session, id) {
+  session.selectedState = id;
+  delete session.discoverySuggestion;
+  render();
+  persist(session);
+  const entry = session.messages.find((message) => message.stateId === id);
+  if (entry) document.getElementById('turn-' + entry.entryId)?.scrollIntoView({block: 'nearest'});
+}
+function discoveryEntry(session) {
+  return session?.messages?.find((message) => message.stateId === session.selectedState);
+}
+function activeDiscoveryEvidence(session) {
+  if (!session) return [];
+  const states = allStates(session);
+  const byStateId = new Map(states.map((st) => [st.id, st]));
+  const chainIds = [];
+  let cur = stateOf(session);
+  const guard = new Set();
+  while (cur && !guard.has(cur.id)) {
+    guard.add(cur.id);
+    chainIds.unshift(cur.id);
+    cur = cur.parent ? byStateId.get(cur.parent) : null;
+  }
+  const out = new Map();
+  for (const ev of session.seedEvidence || []) {
+    if (ev?.id) out.set(ev.id, ev);
+  }
+  for (const sid of chainIds) {
+    const entry = session.messages.find((m) => m.stateId === sid);
+    for (const ev of entry?.context?.evidence || []) {
+      if (ev?.id) out.set(ev.id, ev);
+    }
+  }
+  return [...out.values()];
+}
+function submitDiscovery(session, text) {
+  if (busy.has(session.id)) return;
+  if (!capabilities.configured) return notify('模型服务尚未配置。');
+  const parent = stateOf(session);
+  const previous = discoveryEntry(session);
+  const priorEvidence = activeDiscoveryEvidence(session).filter((ev) => ev.kind !== 'attachment');
+  const evidence = [
+    ...priorEvidence,
+    ...session.files
+      .filter((file) => file.text)
+      .map((file) => ({
+        id: file.id,
+        title: file.name,
+        text: file.text.slice(0, 4000),
+        kind: 'attachment',
+      })),
+  ];
+  const request = session.discoverySuggestion?.label;
+  delete session.discoverySuggestion;
+  session.draft = '';
+  $('#prompt').value = '';
+  session.messages.push({
+    role: 'user',
+    content: text,
+    discoveryKind: 'input',
+  });
+  run(session, {
+    phase: 'discovery',
+    prompt: text,
+    parentId: parent?.id || null,
+    context: {
+      phenomenon: session.phenomenon || phenomenon,
+      request,
+      previous: previous?.discovery,
+      stateId: parent?.id,
+      priorPredicates: (parent?.predicates || []).slice(-50).reverse().map(({id, code}) => ({id, code})),
+      verificationError: parent?.prolog?.ok === false ? parent.prolog.error : undefined,
+      evidence: evidence.slice(-30),
+    },
+  });
 }
 function submit(text, phase) {
   text = text.trim();
@@ -880,10 +1161,9 @@ function submit(text, phase) {
   }
   const s = here() || create();
   if (busy.has(s.id)) return;
-  switchTab('chat');
   s.draft = '';
   $('#prompt').value = '';
-  if (!s.messages.length) s.title = text.slice(0, 28);
+  if (!s.messages.length && !s.reference) s.title = text.slice(0, 28);
   for (const m of s.messages) if (m.plan && !m.approved) m.superseded = true;
   s.messages.push({role: 'user', content: text});
   const parent = stateOf(s);
@@ -912,6 +1192,10 @@ $('#composer').onsubmit = (e) => {
     $('#prompt').focus();
     return;
   }
+  if (isDiscovery(here())) {
+    submitDiscovery(here(), text);
+    return;
+  }
   if (document.body.dataset.screen === 'start') {
     beginDraft(text);
     return;
@@ -928,7 +1212,6 @@ $('#prompt').oninput = () => {
   if (here()) here().draft = $('#prompt').value;
 };
 $('#newSession').onclick = () => {
-  fresh(true);
   select(null);
   $('#prompt').focus();
 };
@@ -949,35 +1232,59 @@ async function localExample(ex) {
     },
   );
   await persist(s);
-  fresh(false);
   select(s);
 }
-async function openWalkthrough(initialState) {
+async function openWalkthrough(id, initialState, restart = false) {
   const revision = ++selectionRevision;
+  let archive;
   try {
-    await loadReference();
+    archive = await loadReference(id);
   } catch {
     notify('案例载入失败，请重试。');
     return;
   }
   if (revision !== selectionRevision) return;
-  const existing = [...byId.values()].find(
-    (s) => s.reference === 'pluto' && s.walkthrough && !s.build,
-  );
-  const s = existing || create();
-  s.reference = 'pluto';
+  const s = walkthroughSession(id) || create();
+  s.reference = id;
   s.walkthrough = true;
-  s.title = plutoCase.title;
-  s.selectedState = plutoCase.states.find((st) => st.id === initialState)?.id || 'S0';
-  await persist(s);
-  select(s);
-  window.scrollTo(0, 0);
+  if (id === 'neptune-lab') {
+    s.title = archive.title;
+    if (restart) {
+      s.states = [];
+      s.messages = [];
+      s.draft = '';
+      delete s.selectedState;
+      delete s.discoverySuggestion;
+    }
+    const needsSeed =
+      !s.states?.length ||
+      (!s.messages?.length && s.states.length === 1 && (s.states[0].predicates?.length || 0) <= 1);
+    if (needsSeed) {
+      s.states = [];
+      const s0 = appendDiscoveryState(s, [], seedDiscoveryState());
+      verifyDiscoveryClauses(s0.predicates).then((verif) => {
+        s0.prolog = verif;
+        persist(s);
+      });
+    }
+  } else {
+    const defaultState = archive.states[archive.index ?? 0].id;
+    s.title = archive.title;
+    s.selectedState = initialState
+      ? archive.states.find((state) => state.id === initialState)?.id || defaultState
+      : s.selectedState || defaultState;
+  }
+  persist(s);
+  await select(s);
+  scrollToAgentStart();
 }
-$('#walkthrough').onclick = (event) => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  openWalkthrough();
-};
+for (const link of document.querySelectorAll('[data-reference]')) {
+  link.addEventListener('click', (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openWalkthrough(link.dataset.reference);
+  });
+}
 $('#attachStart').onclick = () => $('#fileInput').click();
 $('#examples').onclick = () => {
   const d = dialog('科学示例库');
@@ -1140,7 +1447,7 @@ async function searchDialog() {
   input.focus();
 }
 document
-  .querySelector('[data-icon="library"]')
+  .querySelector('#tasksDialog [data-icon="library"]')
   .closest('button')
   .addEventListener('click', searchDialog);
 const toolLink = button('检索文献', searchDialog, 'literature-link');
@@ -1149,7 +1456,7 @@ graphEditor(async (g) => {
   const s = here() || create();
   const prev = stateOf(s);
   if (prev)
-    appendState(s, plutoCase.states, {
+    appendState(s, referenceStates(s), {
       parent: prev.id,
       title: '手动修改知识图',
       assessment: '研究者修改了节点或关系，新增关系待复核。',
@@ -1161,18 +1468,10 @@ graphEditor(async (g) => {
     s.title = g.title;
   }
   await persist(s);
-  fresh(false);
   select(s);
 });
-$('#workHome').onclick = $('#homeBrand').onclick = () => {
-  fresh(false);
-  select(null);
-};
-$('#modelLibrary').onclick = () =>
-  library(byId, here, create, persist, (s) => {
-    fresh(false);
-    select(s);
-  });
+$('#homeBrand').onclick = () => select(null);
+$('#modelLibrary').onclick = () => library(byId, here, create, persist, select);
 $('#pythonTool').append(
   button('打开科学 Python 笔记本', async () => {
     $('#tasksDialog').close();
@@ -1191,6 +1490,15 @@ if (capabilities.cloud)
 try {
   const resumed = [];
   for (const s of await loadSessions()) {
+    if (isDiscovery(s) && s.exerciseStates) {
+      const archive = await loadReference('neptune');
+      s.states = [...s.exerciseStates.map((id) => archive.states.find((state) => state.id === id)), ...(s.states || [])];
+      s.title += '（旧推演归档）';
+      delete s.reference;
+      delete s.walkthrough;
+      delete s.exerciseStates;
+      await persist(s);
+    }
     if (s.pending) {
       if (s.pending.jobId && capabilities.jobs) resumed.push(s);
       else {
@@ -1209,16 +1517,19 @@ try {
     }
     byId.set(s.id, s);
   }
-  const requested = location.hash.slice(1);
-  if (requested === '3ab9dfa9-f356-4a7d-bf14-1118ff4a79ff' && !byId.has(requested))
-    location.replace('/uranus.html');
-  else if (!selectionRevision && !here()) {
+  if (!selectionRevision && !here()) {
+    const requested = location.hash.slice(1);
     const params = new URLSearchParams(location.search);
-    if (!byId.has(requested) && params.get('case') === 'pluto')
-      await openWalkthrough(params.get('state'));
-    else select(byId.get(requested) || null);
+    const legacyUranus = requested === '3ab9dfa9-f356-4a7d-bf14-1118ff4a79ff';
+    const caseId = params.get('case') || (legacyUranus ? 'uranus' : null);
+    if (byId.has(requested)) await select(byId.get(requested));
+    else if (referenceLoaders.has(caseId)) await openWalkthrough(caseId, params.get('state'));
+    else await openWalkthrough('neptune-lab');
   }
-  for (const s of resumed) run(s, s.pending);
+  for (const s of resumed) {
+    if (s.reference) await loadReference(s.reference);
+    run(s, s.pending);
+  }
 } catch (e) {
   notify('本地数据库暂不可用：' + e.message);
   render();

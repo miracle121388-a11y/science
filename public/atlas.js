@@ -5,40 +5,46 @@ import {el, button, dialog} from './ui.js';
 let view,
   activeGraph,
   key,
-  tab = 'graph',
   entryContext;
 const $ = (s) => document.querySelector(s);
-export function switchTab(next) {
-  tab = next;
-  if (['case', 'chat'].includes(document.body.dataset.screen))
-    document.body.dataset.screen = next === 'graph' ? 'case' : 'chat';
-  $('#graphSpace').hidden = next !== 'graph';
-  $('#recordSpace').hidden = next !== 'chat';
-  $('#graphTab').setAttribute('aria-selected', String(next === 'graph'));
-  $('#chatTab').setAttribute('aria-selected', String(next === 'chat'));
-  if (next === 'graph') window.dispatchEvent(new Event('resize'));
-}
-$('#graphTab').onclick = () => switchTab('graph');
-$('#chatTab').onclick = () => switchTab('chat');
-export function fresh(on = true) {
+export function fresh() {
   key = null;
   entryContext = null;
-  switchTab(on ? 'chat' : 'graph');
 }
 export function takeContext() {
   const c = entryContext;
   entryContext = null;
   return c;
 }
-export function activeTab() {
-  return tab;
-}
-export function focusGraphNode(id) {
-  switchTab('graph');
-  view?.focusNode(id);
+export function focusGraphNode(id, notify = true) {
+  $('#graphSpace').scrollIntoView({block: 'nearest'});
+  view?.focusNode(id, notify);
 }
 export function graphEditor(apply) {
   $('#graphTools').onclick = () => editGraph(activeGraph, apply);
+  const split = $('#knowledgeSplit');
+  const pane = split.parentElement;
+  function resize(value) {
+    const ratio = Math.round(Math.min(65, Math.max(25, value)));
+    pane.style.setProperty('--knowledge-top', ratio + '%');
+    split.setAttribute('aria-valuenow', ratio);
+  }
+  split.onpointerdown = (event) => {
+    if (event.button === 0) split.setPointerCapture(event.pointerId);
+  };
+  split.onpointermove = (event) => {
+    if (!split.hasPointerCapture(event.pointerId)) return;
+    const rect = pane.getBoundingClientRect();
+    resize((event.clientY - rect.top) / rect.height * 100);
+  };
+  split.ondblclick = () => resize(41);
+  split.onkeydown = (event) => {
+    const current = Number(split.getAttribute('aria-valuenow'));
+    const sizes = {ArrowUp: current - 3, ArrowDown: current + 3, Home: 41};
+    if (!(event.key in sizes)) return;
+    event.preventDefault();
+    resize(sizes[event.key]);
+  };
 }
 function inspect(node) {
   const d = dialog(node.label);
@@ -88,7 +94,7 @@ function inspect(node) {
     ),
   );
 }
-export function atlas(s, persist, state = null) {
+export function atlas(s, persist, state, onSymbolNode) {
   const entry = s?.messages?.findLast((m) => m.result);
   const override = state?.graph || s?.savedGraph;
   const title =
@@ -96,17 +102,13 @@ export function atlas(s, persist, state = null) {
     (state ? s.title : override?.title || entry?.result?.title || s?.title) ||
     '新建研究';
   $('#projectTitle').textContent = title;
-  $('#domain').textContent =
-    s?.reference === 'pluto' ? '冥王星推演案例' : s?.build ? '搭建案例' : '我的研究';
-  $('#sessionTitle').textContent = state ? state.id : '本机工作区';
+  $('#sessionTitle').textContent = state?.id || (s?.build ? '搭建研究' : '本机工作区');
   $('#fileCount').textContent = s?.files?.length || 0;
   let data = null;
-  if (document.body.dataset.screen === 'case' || document.body.dataset.screen === 'chat') {
-    try {
-      data = override || (entry ? graphFromResult(entry) : null);
-    } catch {}
-  }
-  const identityKey = JSON.stringify([s?.id, data]);
+  try {
+    data = override || (entry ? graphFromResult(entry) : null);
+  } catch {}
+  const identityKey = JSON.stringify([s?.id, state?.id, data]);
   if (identityKey === key) return;
   key = identityKey;
   view?.destroy();
@@ -114,12 +116,22 @@ export function atlas(s, persist, state = null) {
   const host = $('#graphHost');
   host.replaceChildren();
   activeGraph = data;
+  $('#graphSelection').textContent = '';
+  $('#graphReset').disabled = true;
+  $('#graphEmpty').hidden = !!data?.nodes?.length;
   if (!data?.nodes?.length) return;
   const layoutKey = state?.id || title;
   const previous = s?.graphLayouts?.[layoutKey];
   view = mountGraph(host, data, {
     layout: previous,
-    onSelect: inspect,
+    resetButton: $('#graphReset'),
+    onSelection: (node) => {
+      $('#graphSelection').textContent = node?.shortLabel || node?.label || '';
+    },
+    onSelect: (node) => {
+      if (state) onSymbolNode(node, inspect);
+      else if (node) inspect(node);
+    },
     onLayout: (layout) => {
       if (s) {
         s.graphLayouts = {...s.graphLayouts, [layoutKey]: layout};

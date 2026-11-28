@@ -4,6 +4,7 @@ import {jobRoute, cloudRoute} from './jobs.mjs';
 import {evaluate} from './public/engine.js';
 import {readStudyMap, mapFromExperiment} from './public/study-map.js';
 import {infer} from './public/logic.js';
+import {discoveryEvidence, discoveryGuide, normalizeDiscovery} from './discovery-agent.mjs';
 
 const reply = (value, status = 200) =>
   Response.json(value, {
@@ -91,7 +92,7 @@ export async function api(request, env, ctx) {
             (!!env.BUCKET && !!request.headers.get('oai-authenticated-user-id'))),
         provider: 'DeepSeek',
         configured: !!env.DEEPSEEK_API_KEY,
-        model: env.DEEPSEEK_MODEL || 'deepseek-flash',
+        model: env.DEEPSEEK_MODEL || 'deepseek-chat',
       });
     if (request.method !== 'POST') return reply({error: '请用 POST 提交请求'}, 405);
     const b = await readInput(request);
@@ -119,6 +120,8 @@ export async function api(request, env, ctx) {
           s.length <= 4200000 &&
           /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s),
       );
+    const discovery = b.phase === 'discovery';
+    const evidence = discovery ? discoveryEvidence(b.context?.evidence) : [];
     const outline = b.phase === 'outline';
     const qualitative =
       b.guided &&
@@ -127,7 +130,7 @@ export async function api(request, env, ctx) {
       !docs.length &&
       !images.length;
     const plan = b.phase === 'plan',
-      formal = outline
+      formal = discovery ? discoveryGuide : outline
         ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need,baseline?,variant?}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 使用假说原文中最具体的机制名称，通俗、准确，最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；比较两个预测模型时额外给 baseline 与 variant，两者各写一句模型由哪些成分组成。baseline 只含参照机制，variant 才加入候选机制。此时 criterion 只写比对的可观测量与支持或削弱的结果。用独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
         : plan
           ? '仅制定计划，等待用户批准。返回 {title,steps:[字符串],criteria:[字符串],assumptions:[字符串]}。每项验收标准要具体，可判断。不得擅自放宽用户指定的精度或目标；浮点采样用与舍入误差匹配的容差。'
@@ -135,9 +138,32 @@ export async function api(request, env, ctx) {
             ? '本次只有现象与待检验的解释。返回 {title,summary,answer,experiment}，各文本简明。' +
               guidedMapGuide
             : runFormat + (b.guided ? guidedMapGuide : '');
+    const promptEvidence = evidence.map(({id, title, text, source, kind}) => ({
+      id,
+      title,
+      text,
+      ...(source ? {source} : {}),
+      kind,
+    }));
     const context = JSON.stringify({
       question: prompt,
-      selectedNode: b.context || undefined,
+      ...(discovery
+        ? {discovery: {
+            phenomenon: b.context?.phenomenon,
+            action: b.context?.action,
+            request: b.context?.request,
+            previous: b.context?.previous,
+            evidence: promptEvidence,
+            stateId: b.context?.stateId,
+            verificationError: typeof b.context?.verificationError === 'string'
+              ? b.context.verificationError.slice(0, 500)
+              : undefined,
+            priorPredicates: (Array.isArray(b.context?.priorPredicates) ? b.context.priorPredicates : [])
+              .slice(0, 50)
+              .filter((p) => typeof p?.id === 'string' && typeof p.code === 'string')
+              .map(({id, code}) => ({id: id.slice(0, 70), code: code.slice(0, 1200)})),
+          }}
+        : {selectedNode: b.context || undefined}),
       files: docs,
       approvedPlan: b.approvedPlan || undefined,
       detail: b.depth === 'detailed' ? '详细' : '标准',
@@ -148,28 +174,42 @@ export async function api(request, env, ctx) {
           ...images.map((url) => ({type: 'image_url', image_url: {url}})),
         ]
       : context;
-    const model = env.DEEPSEEK_MODEL || 'deepseek-flash';
+    const model = env.DEEPSEEK_MODEL || 'deepseek-chat';
     const messages = [
       {role: 'system', content: system + formal},
       ...cleanHistory(b.history),
       {role: 'user', content: user},
     ];
     async function generate() {
-      const upstream = await fetch('https://api.deepseek.com/chat/completions', {
+      const requestBody = {
+        model,
+        messages,
+        thinking: {type: 'disabled'},
+        response_format: {type: 'json_object'},
+        max_tokens: b.depth === 'detailed' ? 6500 : 4500,
+      };
+      let upstream = await fetch('https://api.deepseek.com/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: 'Bearer ' + env.DEEPSEEK_API_KEY,
         },
         signal: AbortSignal.timeout(115000),
-        body: JSON.stringify({
-          model,
-          messages,
-          thinking: {type: 'disabled'},
-          response_format: {type: 'json_object'},
-          max_tokens: b.depth === 'detailed' ? 6500 : 4500,
-        }),
+        body: JSON.stringify(requestBody),
       });
+      if (upstream.status === 400) {
+        const fallbackBody = {...requestBody, model: env.DEEPSEEK_MODEL || 'deepseek-chat'};
+        delete fallbackBody.thinking;
+        upstream = await fetch('https://api.deepseek.com/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + env.DEEPSEEK_API_KEY,
+          },
+          signal: AbortSignal.timeout(115000),
+          body: JSON.stringify(fallbackBody),
+        });
+      }
       if (!upstream.ok) {
         const code = upstream.status;
         throw Error(
@@ -209,6 +249,30 @@ export async function api(request, env, ctx) {
       throw Error('模型连续两次未返回完整的结构化结果，请重新生成。');
     }
     let out = await generateObject();
+    if (discovery) {
+      try {
+        return reply({
+          discovery: normalizeDiscovery(out, evidence, prompt),
+          provider: model,
+        });
+      } catch (firstErr) {
+        messages.push(
+          {role: 'assistant', content: JSON.stringify(out)},
+          {
+            role: 'user',
+            content:
+              '结构校验未通过（' +
+              firstErr.message +
+              '）。请重新返回完整合法的 JSON 对象，必须同时包含非空的 title、summary、hypotheses（至少1项含 label、mechanism、prediction、test）与 next（至少1项含 kind、label、reason、prompt）。',
+          },
+        );
+        out = await generateObject();
+        return reply({
+          discovery: normalizeDiscovery(out, evidence, prompt),
+          provider: model,
+        });
+      }
+    }
     if (outline) {
       const routes = (Array.isArray(out.routes) ? out.routes : [out])
         .filter(

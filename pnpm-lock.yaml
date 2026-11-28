@@ -29,6 +29,9 @@ importers:
       pdfjs-dist:
         specifier: 5.6.205
         version: 5.6.205
+      scryer:
+        specifier: 0.7.0
+        version: 0.7.0
 
 packages:
 
@@ -317,6 +320,9 @@ packages:
     resolution: {integrity: sha512-tlUj+2IDa7G1SbvBNN74UHRLJybZDWYom+k6p5KIZl7huBvsA4APi6mKL+zCxd3tLjN5hOOEE9Tv7VdzO88pfg==}
     engines: {node: '>=20.19.0 || >=22.13.0 || >=24'}
 
+  scryer@0.7.0:
+    resolution: {integrity: sha512-KVS/vFP4VTGfmFGUFkd9JoSEb0qTemkT4ZRQ/cxC9F+BqABXvjypul/S+LxZL0MpH4X1wgnTnUat1UKxggyxog==}
+
   strnum@2.5.1:
     resolution: {integrity: sha512-UM4nTLWzQiDBseVxUGxN0wJzIk0UU89Qi7pKXz9qISo+lhviJikTuikBsK/oFRlpvYHvSdz0TVoLyQ+sEpYwxA==}
 
@@ -527,6 +533,8 @@ snapshots:
     optionalDependencies:
       '@napi-rs/canvas': 0.1.100
       node-readable-to-web-readable-stream: 0.4.2
+
+  scryer@0.7.0: {}
 
   strnum@2.5.1:
     dependencies:

@@ -1,17 +1,18 @@
-# 象理 · 科学推理工作台
+# 象理 · 神经符号科学发现工作台
 
-象理把一个科学问题整理成可以检验的假说。你用中文描述现象，确认已知条件，选择一种解释，再用观测、方程或逻辑规则检验它。每一步都保存在**推演树**上。你可以回到同一个起点，换一种解释，比较两条路线各自需要什么证据。
+象理将科学问题建模为**项目绑定的神经符号（Neuro-Symbolic）工作台**：左侧切换研究项目，中间由研究 Agent 执行多轮**实验数据接地（Grounding）→ 假说与符号规则演化 → 双引擎验证**，右侧同步驱动 **Scryer Prolog（WebAssembly）符号知识库 / 状态搜索树** 与 **三栏知识网络**。
 
-**[打开交互推演树](https://science.inspiralai.com/?case=pluto&state=S7)** · [看天王星双假说对照](https://science.inspiralai.com/uranus.html) · [从空白研究开始](https://science.inspiralai.com/)
+**[海王星发现 · 交互式工作台](http://127.0.0.1:8765/?case=neptune-lab)** · **[海王星发现 · 完整推演全景（N0–N11）](http://127.0.0.1:8765/?case=neptune)** · [冥王星推演树](http://127.0.0.1:8765/?case=pluto&state=S7)
 
 [![冥王星教学案例的 14 个推演状态。当前选中 S7，蓝线标出从 S0 经 S6 到 S7 的路径，右侧显示舍弃该假说的依据。](docs/images/pluto-reasoning-tree.png)](https://science.inspiralai.com/?case=pluto&state=S7)
 
 ## 第一次看，从一个分支开始
 
-在[象理官网](https://science.inspiralai.com/)输入问题并点击「开始研究」，即可免登录使用 DeepSeek 推演。访客的研究记录保存在当前浏览器中。
+完整案例可以直接浏览。交互案例只带初始观测和符号知识，后续推演来自你提交的资料和 Agent 当轮的分析。访客可免登录在官网发起推演，研究进度保存在当前浏览器。
 
-- **跟踪一个被舍弃的假说。** 打开冥王星树，默认选中 S7「弥散星际尘埃带」。沿高亮线回到 S6，看这条假说从哪里分出；再点「查看这一步的知识图」，查看该状态下的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://science.inspiralai.com/?case=pluto&state=S7)
-- **比较对同一观测的两种解释。** 天王星案例从约 2.4 角秒的黄经残差开始，一条路线考察未知行星的引力，另一条考察海王星质量参数的误差。点 S5 可以看到两条路线在哪里汇合，以及还要取得哪些观测才能区分它们。[天王星双假说对照图](https://science.inspiralai.com/uranus.html)
+- **跟踪一个被舍弃的假说。** 打开冥王星案例，默认选中 S7「弥散星际尘埃带」。在搜索树里沿高亮线回到 S6，看看这条假说从哪里分出。中间的 Agent 栏显示该状态的评估，右下知识网络同步显示它的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://science.inspiralai.com/?case=pluto&state=S7)
+- **回看海王星发现史。** 完整案例保留参考项目的 12 个状态，从天王星 133″ 黄经偏差、替代假说检验，到定量预言和柏林观测。[海王星发现 · 完整案例](https://science.inspiralai.com/?case=neptune)
+- **亲手提出并检验假说。** 交互体验从天王星的初始观测开始。Agent 提出竞争假说和检验方法。你可以录入新观测、附上资料，或提出另一种解释。模型每轮重新分析，搜索树和知识网络同步更新。[天王星轨道异常 · 交互体验](https://science.inspiralai.com/?case=neptune-lab)
 
 ## 本地运行
 
@@ -43,7 +44,7 @@ pnpm start
 | 模型请求、数值检验、逻辑推导 | [研究 API](api.mjs) · [数值引擎](public/engine.js) · [逻辑引擎](public/logic.js) |
 | 分享和离线回放 | [案例导出器](public/case-archive.js) · [公开案例快照](public/uranus.html) |
 
-例如，修改树节点样式后，可在本地冥王星案例里依次点 S6、S7，核对路径高亮和右侧评估是否一起切换。公开的天王星页面是独立 HTML 快照；需要同步新版渲染效果时，用更新后的导出器重新生成快照。
+例如，修改树节点样式后，可在本地冥王星案例里依次点 S6、S7，核对路径高亮和右侧评估是否一起切换。此前的 2.4″ 双假说对照可以在[旧案例入口](https://science.inspiralai.com/?case=uranus)或[独立归档](public/uranus.html)打开。
 
 ## 提交 Pull Request
 
