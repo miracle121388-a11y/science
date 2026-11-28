@@ -1822,3 +1822,29 @@ body.is-resizing-studio * {
     --dag-height: clamp(290px, 50svh, 470px);
   }
 }
+
+/* Guided discovery: primary actions live in the research record, not the composer. */
+#composer.live-discovery #taskMenu[hidden],
+#composer.live-discovery .composer-options[hidden] { display: none !important; }
+.ns-manual-tools > summary,
+.ns-audit-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #52645c;
+  padding: 8px 0;
+}
+.ns-audit-details { margin-block: 12px; border-top: 1px solid #e2e8e4; }
+.ns-hypothesis-overview { display: grid; gap: 8px; margin-block: 14px; }
+.ns-hypothesis-overview h3 { margin: 0; font-size: 14px; }
+.ns-hypothesis-overview .discovery-hypothesis { padding: 10px 12px; }
+.ns-hypothesis-overview p { margin-block: 5px 0; font-size: 13px; }
+.ns-agent-action {
+  margin-block: 12px;
+  padding: 14px;
+  border: 1px solid #d5dfd9;
+  border-radius: 10px;
+  background: #f7faf8;
+}
+.ns-agent-action h3 { font-size: 13px; margin: 0 0 8px; color: #52645c; }
+.ns-agent-action p { font-size: 13px; margin: 6px 0 10px; }
+.ns-agent-action .primary-btn { margin-top: 6px; }
