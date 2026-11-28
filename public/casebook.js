@@ -397,23 +397,23 @@ function sourceLink(url, title) {
 
 const PROLOG_QUERY_PRESETS = [
   {
-    label: '检验冲突 integrity_conflict',
+    label: '冲突检测',
     query: 'integrity_conflict(ConflictType, Detail).',
   },
   {
-    label: '查询解释路径',
+    label: '解释路径',
     query: '(explains_anomaly(Target, By) ; explained_phenomenon(Target, By)).',
   },
   {
-    label: '查询可观测预言',
+    label: '可观测预言',
     query: 'testable_prediction(Body, Lon, Tol, Mag, Disk).',
   },
   {
-    label: '查询异常观测',
+    label: '异常观测',
     query: 'observed_anomaly(Target, Dev, Epoch, Why).',
   },
   {
-    label: '实证闭环验证',
+    label: '实证闭环',
     query: 'empirically_verified(Body, Match).',
   },
 ];
@@ -422,14 +422,16 @@ function summarizeVerification(res) {
   if (!res) {
     return {
       tone: 'loading',
-      text: 'Scryer Prolog WASM · 正在加载推理核…',
+      text: 'Prolog 加载中',
+      detail: 'Scryer Prolog WASM · 正在加载推理核…',
       proof: '',
     };
   }
   if (!res.ok) {
     return {
       tone: 'error',
-      text: 'Scryer Prolog WASM · 语法或求值异常',
+      text: '! 语法异常',
+      detail: 'Scryer Prolog WASM · 语法或求值异常',
       proof: res.error ? 'Error: ' + res.error : '',
     };
   }
@@ -437,7 +439,8 @@ function summarizeVerification(res) {
     const c = res.conflicts[0];
     return {
       tone: 'conflict',
-      text: `Scryer Prolog WASM · 检测到逻辑冲突 (${res.conflicts.length})`,
+      text: `✕ 冲突 (${res.conflicts.length})`,
+      detail: `Scryer Prolog WASM · 检测到 ${res.conflicts.length} 处逻辑冲突 (${res.clauseCount} 子句)`,
       proof: `⊢ integrity_conflict(${c.conflictType}, ${c.detail})`,
     };
   }
@@ -445,7 +448,8 @@ function summarizeVerification(res) {
     const v = res.verified[0];
     return {
       tone: 'verified',
-      text: `Scryer Prolog WASM · 实证闭环已证 (${res.clauseCount} 子句)`,
+      text: '✓ 实证闭环',
+      detail: `Scryer Prolog WASM · 实证闭环已证 (${res.clauseCount} 子句)`,
       proof: `⊢ empirically_verified(${v.body}, ${v.match})`,
     };
   }
@@ -453,7 +457,8 @@ function summarizeVerification(res) {
     const p = res.predictions[0];
     return {
       tone: 'prediction',
-      text: `Scryer Prolog WASM · 可证伪预言已证 (${res.clauseCount} 子句)`,
+      text: '✓ 预言已证',
+      detail: `Scryer Prolog WASM · 可证伪预言已证 (${res.clauseCount} 子句)`,
       proof: `⊢ testable_prediction(${p.body}, ${p.lon}, ${p.tol}, ${p.mag}, ${p.disk})`,
     };
   }
@@ -461,13 +466,15 @@ function summarizeVerification(res) {
     const e = res.explanations[0];
     return {
       tone: 'explained',
-      text: `Scryer Prolog WASM · 解释路径已证 (${res.clauseCount} 子句)`,
+      text: '✓ 路径已证',
+      detail: `Scryer Prolog WASM · 解释路径已证 (${res.clauseCount} 子句)`,
       proof: `⊢ explains_anomaly(${e.target}, ${e.by})`,
     };
   }
   return {
     tone: 'ok',
-    text: `Scryer Prolog WASM · 校验通过 (${res.clauseCount} 子句)`,
+    text: '✓ 已校验',
+    detail: `Scryer Prolog WASM · 校验通过 (${res.clauseCount} 子句)`,
     proof: '',
   };
 }
@@ -541,7 +548,7 @@ function renderPrologQueryOutput(host, result) {
   host.append(headerEl, listEl);
 }
 
-function mountPrologVerifier(container, all, stateLabel, memory) {
+function mountPrologVerifier(container, all, stateLabel, memory, leadingSlot = null) {
   if (!all.length) return;
   if (!memory.prologVerifyCache) memory.prologVerifyCache = new Map();
   const stateSig = signature(all.map((p) => p.code));
@@ -551,21 +558,19 @@ function mountPrologVerifier(container, all, stateLabel, memory) {
     if (!memory.prologDrawerOpen) memory.prologQueryResult = null;
   }
 
-  const shell = el('div', 'cb-prolog-shell');
+  const shell = el('div', leadingSlot ? 'cb-prolog-shell cb-prolog-unified' : 'cb-prolog-shell');
   const bar = el('div', 'cb-prolog-bar');
   const statusGroup = el('div', 'cb-prolog-status');
-  const dot = el('span', 'cb-prolog-dot');
-  dot.setAttribute('aria-hidden', 'true');
   const badge = el('span', 'cb-prolog-badge');
   const timing = el('span', 'cb-prolog-ms');
-  statusGroup.append(dot, badge, timing);
+  statusGroup.append(badge, timing);
 
   const actions = el('div', 'cb-prolog-actions');
   const drawer = el('div', 'cb-prolog-drawer');
   drawer.hidden = !memory.prologDrawerOpen;
 
   const toggleBtn = action(
-    '?- 交互查询',
+    '?- 查询',
     () => {
       memory.prologDrawerOpen = !memory.prologDrawerOpen;
       drawer.hidden = !memory.prologDrawerOpen;
@@ -577,9 +582,11 @@ function mountPrologVerifier(container, all, stateLabel, memory) {
     'cb-prolog-toggle',
   );
   toggleBtn.setAttribute('aria-expanded', String(!!memory.prologDrawerOpen));
+  toggleBtn.setAttribute('aria-label', `对状态 ${stateLabel} 执行 Prolog 交互查询`);
   toggleBtn.title = `对状态 ${stateLabel} 执行实时 ISO Prolog 查询`;
-  actions.append(toggleBtn);
-  bar.append(statusGroup, actions);
+  actions.append(statusGroup, toggleBtn);
+  if (leadingSlot) bar.append(leadingSlot, actions);
+  else bar.append(statusGroup, toggleBtn);
 
   const proofLine = el('div', 'cb-prolog-proof');
   proofLine.hidden = true;
@@ -642,12 +649,16 @@ function mountPrologVerifier(container, all, stateLabel, memory) {
     const info = summarizeVerification(res);
     shell.dataset.tone = info.tone;
     badge.textContent = info.text;
-    timing.textContent = res && Number.isFinite(res.elapsedMs) ? `${res.elapsedMs.toFixed(1)} ms` : '';
+    const msStr = res && Number.isFinite(res.elapsedMs) ? `${Math.round(res.elapsedMs)}ms` : '';
+    timing.textContent = msStr;
+    statusGroup.title = info.detail + (msStr ? ` · ${msStr}` : '');
     if (info.proof) {
       proofLine.textContent = info.proof;
+      proofLine.title = info.proof;
       proofLine.hidden = false;
     } else {
       proofLine.textContent = '';
+      proofLine.title = '';
       proofLine.hidden = true;
     }
   }
@@ -786,6 +797,7 @@ export function mountCasebook(host, options) {
   nav.append(prev, select, next);
   const logic = modeButton('logic', assessmentHost ? '符号知识库' : '逻辑知识库', 'cb-fold');
   if (!assessmentHost && current.predicates?.length) logic.append(el('span', 'cb-counter', current.predicates.length));
+  let barMeta = null;
   if (assessmentHost) {
     anchor.setAttribute('role', 'tablist');
     anchor.setAttribute('aria-label', '研究推演视图');
@@ -799,10 +811,13 @@ export function mountCasebook(host, options) {
       nextTab.focus();
     };
     detail.setAttribute('role', 'tabpanel');
+    const predCount = list(current.predicates).length;
+    barMeta = el('span', 'cb-bar-meta', `${code} · ${predCount}`);
+    barMeta.title = `状态 ${code} · 共 ${predCount} 条符号谓词`;
     const count = el('span', 'cb-state-count', `${index + 1}/${states.length}`);
     count.title = code + ' · ' + current.title;
     nav.replaceChildren(prev, count, next);
-    tools.append(nav);
+    tools.append(barMeta, nav);
   } else {
     anchor.append(timeline, nav);
     tools.append(modeButton('assessment', '推演评估', 'cb-fold'), logic);
@@ -957,7 +972,6 @@ export function mountCasebook(host, options) {
     }
     if (assessmentHost) {
       const count = all.filter(changed).length;
-      top.append(el('span', 'cb-pred-count', `${code} · ${all.length} 条谓词`));
       if (count || memory.changes) {
         const changes = action('变更', () => {
           memory.changes = !memory.changes;
@@ -968,7 +982,12 @@ export function mountCasebook(host, options) {
         changes.title = `${count} 条变更`;
         filters.append(changes);
       }
-      top.append(filters);
+      if (all.length) {
+        mountPrologVerifier(detail, all, code, memory, filters);
+      } else {
+        top.append(filters);
+        detail.append(top);
+      }
     } else {
       const toggle = el('label', 'cb-check'), check = el('input');
       check.type = 'checkbox';
@@ -980,9 +999,9 @@ export function mountCasebook(host, options) {
       };
       toggle.append(check, document.createTextNode('仅看本次变更'));
       top.append(filters, toggle);
+      detail.append(top);
+      mountPrologVerifier(detail, all, code, memory);
     }
-    detail.append(top);
-    mountPrologVerifier(detail, all, code, memory);
     const relates = (p) => (p.nodeIds || [p.nodeId]).includes(activeNode?.id);
     if (activeNode && (!assessmentHost || !all.some(relates))) {
       const selected = el('div', 'cb-symbol-selection');
@@ -1046,6 +1065,7 @@ export function mountCasebook(host, options) {
       }
     }
     nav.hidden = !!assessmentHost && memory.panel !== 'history';
+    if (barMeta) barMeta.hidden = memory.panel !== 'logic';
     detail.replaceChildren();
     detail.hidden = !memory.panel;
     if (memory.panel === 'history') historyPanel();
