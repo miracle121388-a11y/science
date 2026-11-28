@@ -1,38 +1,88 @@
-# 象理 · 科学研究工作台
+# 象理 · 科学推理工作台
 
-首次打开象理时，输入一个自己想解释的现象。资料可选。工作台会根据问题起草已知条件、候选假说和检验方法，供研究者修改。确认后，DeepSeek 与计算内核将推演记录为可回看的状态。每个状态都有自己的三栏知识图、逻辑知识库和推演评估。
+象理把一个科学问题整理成可以检验的假说。你用中文描述现象，确认已知条件，选择一种解释，再用观测、方程或逻辑规则检验它。每一步都保存在**推演树**上。你可以回到同一个起点，换一种解释，比较两条路线各自需要什么证据。
 
-“跟着案例走一遍”读取 Axioma 冥王星教学案例正规导出的数据。原案例包含 S0–S13 共 14 个状态，保留了父子关系、失败分支、逐版 Prolog、观测材料和作者的评估。可以沿 S0 → S6 → S10 → S12 → S13 查看发现路径，也可以从任何状态建立自己的分支。案例中的光学识别与动力学解释分别呈现。后来的质量测量表明，冥王星的引力不足以解释案例所讨论的轨道残差。[原始案例](https://ai.studio/apps/96064953-cbc9-4ffc-9fd9-b590cdcf6715) · [NASA/JPL 说明](https://ssd.jpl.nasa.gov/faq.html)
+**[打开交互推演树](https://xiangli-science-lab.tiledpitch5.chatgpt.site/?case=pluto&state=S7)** · [看天王星双假说对照](https://xiangli-science-lab.tiledpitch5.chatgpt.site/uranus.html) · [从空白研究开始](https://xiangli-science-lab.tiledpitch5.chatgpt.site/)
 
-## 启动
+[![冥王星教学案例的 14 个推演状态。当前选中 S7，蓝线标出从 S0 经 S6 到 S7 的路径，右侧显示舍弃该假说的依据。](docs/images/pluto-reasoning-tree.png)](https://xiangli-science-lab.tiledpitch5.chatgpt.site/?case=pluto&state=S7)
 
-需要 Node.js 24 和 pnpm。进入项目目录后运行以下命令。
+## 第一次看，从一个分支开始
+
+两个公开案例都可以直接浏览。在线发起新的模型推演时需要登录。
+
+- **跟踪一个被舍弃的假说。** 打开冥王星树，默认选中 S7「弥散星际尘埃带」。沿高亮线回到 S6，看这条假说从哪里分出；再点「查看这一步的知识图」，查看该状态下的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://xiangli-science-lab.tiledpitch5.chatgpt.site/?case=pluto&state=S7)
+- **比较对同一观测的两种解释。** 天王星案例从约 2.4 角秒的黄经残差开始，一条路线考察未知行星的引力，另一条考察海王星质量参数的误差。点 S5 可以看到两条路线在哪里汇合，以及还要取得哪些观测才能区分它们。[天王星双假说对照图](https://xiangli-science-lab.tiledpitch5.chatgpt.site/uranus.html)
+
+## 本地运行
+
+使用 Node.js 24 和 pnpm 11.25.0。克隆后即可浏览案例、修改界面和运行测试，这些操作都无需模型密钥。
 
 ```sh
+git clone https://github.com/miracle121388-a11y/science.git
+cd science
 pnpm install --frozen-lockfile
 pnpm start
 ```
 
-浏览器打开 http://127.0.0.1:8765 。首次配置可复制 `.env.example` 为 `.env.local`，在本机填写 `DEEPSEEK_API_KEY`。已有配置应保留。可用 `DEEPSEEK_MODEL` 和 `PORT` 更换模型及本地端口。示例、确定性计算、知识图编辑和报告导出均可独立使用。DeepSeek 配置只在后端读取。私有 Sites 版本通过运行时密钥连接模型。
+打开[本地工作台](http://127.0.0.1:8765/)或直达[本地推演树](http://127.0.0.1:8765/?case=pluto&state=S7)。如果 8765 端口已占用，可在项目根目录的 `.env.local` 中设置 `PORT=8766`，重启后使用终端打印的地址。
 
-## 如何复核一次研究
+**要用 DeepSeek 研究自己的问题**，首次配置时复制 [环境变量模板](.env.example) 为 `.env.local`，填写自己的 `DEEPSEEK_API_KEY`，然后重启服务。`DEEPSEEK_MODEL` 可覆盖默认模型。服务端读取密钥，Git 已忽略本地配置文件。
 
-1. 在首页输入“20 N/m 的理想弹簧伸长 0.1 m 时，弹力是多少？”，点击“开始研究”。核对草案，按需要修改或补充已知条件，再进入“提出假说”。
-2. 把假说写为弹力大小与伸长量成正比，并指定在 0.1 m 处将计算值与 2 N 对照。点击“推演并生成案例”。在成果页回看问题、假说和检验三个状态。点击“推演评估”看结论与边界，点击“逻辑知识库”定位图中节点，或切换到“研究记录”查看实际采样和首个反例。
-3. 在“研究资料”中添加有文本层的 PDF、Word、文本、表格数据或图片。PDF 引文保留页码，图片可标定坐标、取点并保存 CSV。资料按每份 16 MB、每会话 12 份处理，每次模型请求至多包含两张图。PDF 最多提取前 60 页，每份文本最多送入 45,000 字符。扫描件可按页上传图片。
-4. 在“研究工具”中检索 Crossref 题录和 arXiv 论文，或打开科学 Python。Python 代码须经用户点击才运行，运行库和选中的科学包首次按需下载。支持 NumPy、SciPy、SymPy 和 Matplotlib。
-5. 在“图谱工具 → 编辑或导出图谱”中新增节点或有向关系、修改节点、导入和导出 JSON。保存首页案例的修改将生成个人研究。已完成的符号模型可在模型库中检索并复用。
-6. “图谱工具”可导出含全部状态、图谱和谓词的离线 HTML 或案例 JSON。上传该 JSON，点击文件并选择“载入完整推演案例”，即可在新会话中继续。单轮计算的“研究资料”提供离线交互 HTML、可执行 Jupyter 笔记本、符号规格、采样 CSV、LaTeX、PPTX 及浏览器打印 PDF。
+试着输入「劲度系数为 20 N/m 的理想弹簧伸长 0.1 m，弹力大小是多少？」。确认已知条件，把检验目标设为在 0.1 m 处对照 2 N，点击「生成推理图」。完成后可在树上回看假说，在「研究记录」里检查计算结果。
 
-数值计算采用参数扫描和固定步长四阶 Runge–Kutta，计算前核对 SI 量纲。逻辑引擎支持有限域正 Horn 规则并保留推导前提。有理多项式恒等式按精确系数化简。图谱可视化、数值检验、有限规则推演与一般形式化证明是不同层级的结果。
+## 修改代码
 
-## 保存与部署
+前端使用原生 JavaScript 模块，开发服务器直接读取 `public/` 下的页面、脚本和样式。改完刷新浏览器即可查看效果；修改服务端代码或环境变量后重启 `pnpm start`。
 
-本机会话及附件存于当前浏览器的 IndexedDB。托管环境启用 BUCKET 后，已登录用户可从“研究历史 → 云端会话”手动保存和载入私人会话。模型请求具备任务编号，可在刷新后恢复查询。本地服务重启会结束尚在内存中的任务。云端后台执行受 Worker 运行时限约束，超时会提供重试入口。浏览器内 Python 在当前页面运行。
+| 想改什么 | 从这里开始 |
+| --- | --- |
+| 首页、问题输入、假说选择 | [首页结构](public/index.html) · [界面和研究流程](public/app.js) · [分步表单](public/build-view.js) |
+| 推演树的布局、连线、选中态 | [状态树与导航](public/casebook.js) · [树的样式](public/casebook.css) |
+| 分支如何继承已知条件，两种解释如何汇合 | [研究状态与快照](public/discovery.js) · [分支回归测试](tests/discovery.test.mjs) |
+| 每个状态里的三栏知识图 | [由研究结果构图](public/graph-core.js) · [交互画布](public/dag-view.js) |
+| 模型请求、数值检验、逻辑推导 | [研究 API](api.mjs) · [数值引擎](public/engine.js) · [逻辑引擎](public/logic.js) |
+| 分享和离线回放 | [案例导出器](public/case-archive.js) · [公开案例快照](public/uranus.html) |
 
-```sh
-pnpm test
-pnpm build
-```
+例如，修改树节点样式后，可在本地冥王星案例里依次点 S6、S7，核对路径高亮和右侧评估是否一起切换。公开的天王星页面是独立 HTML 快照；需要同步新版渲染效果时，用更新后的导出器重新生成快照。
 
-Worker 入口生成于 `dist/server/index.js`。托管资源由 `.openai/hosting.json` 声明，服务端密钥应由部署环境注入。本仓库未集成 Lean 4、Julia、MEEP、商业仿真授权或通用长时云计算沙箱。线性图表取点适用于可标定的平面坐标图。
+## 提交 Pull Request
+
+1. **从最新的 `main` 建分支。** 有仓库写权限的同事可以直接推送分支。通过 Fork 贡献时，先克隆自己的 Fork；下方的 `origin` 指向你克隆的仓库。
+
+   ```sh
+   git switch main
+   git pull --ff-only https://github.com/miracle121388-a11y/science.git main
+   git switch -c feat/tree-navigation
+   ```
+
+2. **修改并验证。** 在仓库根目录运行测试和构建。界面改动再按上面的案例走一遍；涉及计算或分支逻辑时，为改动补上对应的回归用例。
+
+   ```sh
+   pnpm test
+   pnpm build
+   git status --short
+   git diff
+   ```
+
+3. **提交并打开 PR。** 下面以修改树样式为例，请将文件路径和提交说明换成自己的改动。
+
+   ```sh
+   git add public/casebook.css
+   git diff --cached
+   git commit -m "Improve selected state styling in the reasoning tree"
+   git push -u origin HEAD
+   ```
+
+   在 GitHub 选择目标仓库 `miracle121388-a11y/science`、目标分支 `main` 和自己的改动分支。PR 描述写清改了什么、如何复现、验证结果是什么；视觉改动附前后截图。[创建 Pull Request](https://github.com/miracle121388-a11y/science/compare)
+
+<details>
+<summary><strong>资料、计算与保存</strong></summary>
+
+- **资料与引用。** 可添加带文本层的 PDF、Word、文本、表格数据或图片。PDF 引文保留页码；图片支持坐标标定、取点和 CSV 导出。每份资料上限 16 MB，每会话最多 12 份；单次模型请求最多包含两张图片。PDF 最多提取前 60 页，每份文本最多送入 45,000 个字符。
+- **计算与推理。** 数值引擎支持参数扫描、SI 量纲检查和固定步长四阶 Runge–Kutta 积分。逻辑引擎支持有限域正 Horn 规则和推导溯源；代数引擎可精确检验有理系数多项式恒等式。「研究工具」提供 Crossref、arXiv 检索和浏览器内科学 Python。
+- **保存与复核。** 会话及附件保存在当前浏览器的 IndexedDB。通过「图谱工具」可导出包含全部分支的离线 HTML 或案例 JSON；重新载入 JSON 后可继续研究。单轮结果也可导出笔记本、符号规格、采样 CSV 等文件。
+- **部署。** `pnpm build` 生成 Worker 入口 `dist/server/index.js`。托管资源见 [部署配置](.openai/hosting.json)；DeepSeek 密钥由部署环境注入。
+
+</details>
+
+冥王星教学案例沿用 Axioma 分享的 14 个状态与原始评估。1930 年的光学观测确认了冥王星的存在，后来的质量测量表明其引力不足以解释案例讨论的轨道残差。[原教学案例](https://ai.studio/apps/96064953-cbc9-4ffc-9fd9-b590cdcf6715) · [NASA/JPL 科学说明](https://ssd.jpl.nasa.gov/faq.html)
