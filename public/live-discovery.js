@@ -1,5 +1,6 @@
 import {button, el, nf} from './ui.js';
 import {evaluate} from './engine.js';
+import {resolveResearchAction} from './research-actions.js';
 import {appendState} from './discovery.js';
 import {
   NEPTUNE_LAB_SEED,
@@ -1287,6 +1288,7 @@ export function renderDiscoveryBrief({
   configured,
   restart,
   forkedFrom,
+  onStart,
 }) {
   const card = el('section', null, 'case-exercise ns-brief-card');
   const head = el('div', null, 'ns-brief-top');
@@ -1301,8 +1303,13 @@ export function renderDiscoveryBrief({
   }
   const desc = forkedFrom
     ? phenomenon
-    : '1845 年前后，天王星实测位置较已知七大行星引力计算偏离约 133 角秒。从下方调取历史观测或直接提问，检验不同解释并定位偏差来源。';
+    : '1845 年前后，天王星实测位置较七大行星理论预测偏离约 133 角秒。让 Agent 提出解释、请求证据，并通过符号与数值检验逐步探索原因。';
   card.append(head, el('p', desc, 'ns-brief-desc'));
+  if (!hasTurns && configured && onStart) {
+    const start = button('开始研究', onStart, 'primary-btn');
+    start.disabled = busy;
+    card.append(start);
+  }
   if (!configured) {
     card.append(el('p', '尚未连接推理服务，请先配置服务端密钥。', 'exercise-note'));
   }
@@ -1544,7 +1551,7 @@ function renderNumericalKernel(entry, model, onParameterChange) {
 
 export function renderDiscoveryTurn(
   entry,
-  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange},
+  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange, neptuneLab = false, groundedIds = [], executeAction},
 ) {
   const turn = entry.discovery;
   const block = el('section', null, 'discovery-turn ns-turn-card');
@@ -1555,6 +1562,13 @@ export function renderDiscoveryTurn(
   if (entry.stateId) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
   titleRow.append(el('h2', turn.title));
   head.append(titleRow, el('p', turn.summary, 'ns-turn-summary'));
+  const ver = entry.prologVerification;
+  const counts = [
+    `${turn.groundedFacts?.length || 0} 条接地事实`,
+    `${entry.prunedStates?.length || 0} 个冲突分支`,
+    ver?.ok === true ? '符号查询已执行' : '符号校验待完成',
+  ];
+  head.append(el('p', counts.join(' · '), 'ns-muted-note'));
 
   if (Array.isArray(entry.prunedStates) && entry.prunedStates.length) {
     const prunedBar = el('div', null, 'ns-pruned-callout');
@@ -1574,6 +1588,9 @@ export function renderDiscoveryTurn(
   }
   block.append(head);
 
+  // Full technical audit stays accessible without dominating the narrative.
+  const audit = el('details', null, 'ns-audit-details');
+  audit.append(el('summary', '查看证据、Prolog 规则与引擎执行详情'));
   // Stage 1: Data Grounding
   const stage1 = el('section', null, 'ns-stage');
   const s1Head = el('div', null, 'ns-stage-head');
@@ -1612,7 +1629,7 @@ export function renderDiscoveryTurn(
       stage1.append(codeBox);
     }
   }
-  block.append(stage1);
+  audit.append(stage1);
 
   // Stage 2: Abduction & Symbolic Patch
   const stage2 = el('section', null, 'ns-stage');
@@ -1683,7 +1700,18 @@ export function renderDiscoveryTurn(
     }
     stage2.append(patchBox);
   }
-  block.append(stage2);
+  audit.append(stage2);
+  const overview = el('section', null, 'ns-hypothesis-overview');
+  overview.append(el('h3', '本轮假说检验'));
+  for (const hyp of turn.hypotheses || []) {
+    const verdict = VERDICT_META[hyp.status] || VERDICT_META.proposed;
+    const item = el('article', null, `discovery-hypothesis ${verdict.cls}`);
+    const header = el('header');
+    header.append(el('h4', hyp.label), el('span', verdict.label, `discovery-verdict ${verdict.cls}`));
+    item.append(header, el('p', hyp.test || hyp.mechanism));
+    overview.append(item);
+  }
+  block.append(overview);
 
   // Stage 3: Dual-Engine Verification (Scryer Prolog WASM + Numerical Kernel)
   const stage3 = el('section', null, 'ns-stage');
@@ -1695,7 +1723,7 @@ export function renderDiscoveryTurn(
   const symBox = el('div', null, 'ns-symbolic-box');
   const symTop = el('div', null, 'ns-symbolic-top');
 
-  let badgeText = '✓ 公理一致性校验通过';
+  let badgeText = '未导出已定义的冲突（不代表科学正确）';
   let badgeCls = 'is-pass';
   if (verif.ok === false && verif.error) {
     badgeText = '✕ 符号校验失败 · ' + verif.error;
@@ -1704,13 +1732,13 @@ export function renderDiscoveryTurn(
     badgeText = `✕ 检测到 ${verif.conflicts.length} 项逻辑冲突 (integrity_conflict)`;
     badgeCls = 'is-fail';
   } else if (verif.verified?.length) {
-    badgeText = '✓ 实证发现闭环已证明 (empirically_verified)';
+    badgeText = '已导出实证验证谓词（依赖所提交证据与规则）';
     badgeCls = 'is-verified';
   } else if (verif.predictions?.length) {
     badgeText = '✓ 定量可检验预言已导出 (testable_prediction)';
     badgeCls = 'is-pass';
   } else if (verif.explanations?.length) {
-    badgeText = '✓ 异常解释路径无矛盾通过 (explains_anomaly)';
+    badgeText = '已导出候选解释 (explains_anomaly)';
     badgeCls = 'is-pass';
   }
 
@@ -1769,31 +1797,42 @@ export function renderDiscoveryTurn(
   if (turn.numericalModel) {
     stage3.append(renderNumericalKernel(entry, turn.numericalModel, onNumericalChange));
   }
-  block.append(stage3);
+  audit.append(stage3);
+  block.append(audit);
 
-  // Stage 4: Next Step Suggestions
-  if (canContinue && Array.isArray(turn.next) && turn.next.length) {
-    const stage4 = el('section', null, 'ns-stage discovery-next');
-    const s4Head = el('div', null, 'ns-stage-head');
-    s4Head.append(el('span', '04', 'ns-step-num'), el('h3', '下一步探索建议'));
-    stage4.append(s4Head);
-
-    const grid = el('div', null, 'ns-next-grid');
-    for (const suggestion of turn.next) {
-      const row = el('div', null, 'discovery-next-row ns-next-card');
-      const topRow = el('div', null, 'ns-next-top');
-      topRow.append(
-        el('span', suggestion.kind === 'observation' ? '📊 补充观测' : '🧠 检验假说', 'ns-next-kind'),
-        button(suggestion.label, () => useSuggestion?.(suggestion), 'ns-next-fill'),
-      );
-      if (submitSuggestion) {
-        topRow.append(button('直接推演 →', () => submitSuggestion(suggestion), 'ns-next-send'));
+  // Show only the selected research action; never a permanent tool menu.
+  if (canContinue) {
+    const run = turn.numericalModel ? evaluate(turn.numericalModel, entry.numericalOverrides || {}) : null;
+    const numericalFailure = Boolean(run && (!run.ok || run.checks.some(c => !c.passed)));
+    const action = resolveResearchAction(turn, {
+      archives: neptuneLab ? NEPTUNE_OBSERVATION_ARCHIVES : [],
+      groundedIds,
+      verification: entry.prologVerification,
+      numericalFailure,
+    });
+    if (action) {
+      const next = el('section', null, 'ns-stage ns-agent-action');
+      next.append(el('h3', action.action === 'conclude' ? '研究结论' : 'Agent 建议的下一步'));
+      next.append(el('strong', action.label), el('p', action.reason));
+      if (action.action === 'request_evidence') {
+        next.append(el('p', action.title, 'ns-muted-note'));
       }
-      row.append(topRow, el('p', suggestion.reason));
-      grid.append(row);
+      if (action.action === 'request_experiment') {
+        next.append(el('p', `虚拟望远镜：黄经 ${action.parameters.longitudeDeg}°，容差 ±${action.parameters.toleranceDeg}°，启用星图比对。教学模拟，非真实观测。`));
+      }
+      if (action.action === 'conclude') {
+        next.append(el('p', neptuneLab ? '本教学模拟已导出实证验证结论。' : '已导出验证结论，请复核独立证据与适用边界。'));
+      } else if (action.action === 'ask_user') {
+        next.append(el('p', '可直接在输入框补充资料或回答。', 'ns-muted-note'));
+      } else if (executeAction && submitSuggestion) {
+        const labels = {request_evidence: '载入资料并检验', request_experiment: '执行模拟观测', continue: '继续研究'};
+        next.append(button(labels[action.action], () => executeAction(action), 'primary-btn'));
+      }
+      if (action.action === 'ask_user' && submitSuggestion) {
+        next.append(button('按此方向继续分析', () => submitSuggestion(action), 'tool-btn'));
+      }
+      block.append(next);
     }
-    stage4.append(grid);
-    block.append(stage4);
   }
 
   return block;
