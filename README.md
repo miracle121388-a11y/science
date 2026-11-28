@@ -12,14 +12,16 @@
 
 - **跟踪一个被舍弃的假说。** 打开冥王星案例，默认选中 S7「弥散星际尘埃带」。在搜索树里沿高亮线回到 S6，看看这条假说从哪里分出。中间的 Agent 栏显示该状态的评估，右下知识网络同步显示它的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://science.inspiralai.com/?case=pluto&state=S7)
 - **回看海王星发现史。** 完整案例保留参考项目的 12 个状态，从天王星 133″ 黄经偏差、替代假说检验，到定量预言和柏林观测。[海王星发现 · 完整案例](https://science.inspiralai.com/?case=neptune)
-- **亲手提出并检验假说。** 交互体验从天王星的初始观测开始。Agent 提出竞争假说和检验方法。你可以录入新观测、附上资料，或提出另一种解释。模型每轮重新分析，搜索树和知识网络同步更新。[天王星轨道异常 · 交互体验](https://science.inspiralai.com/?case=neptune-lab)
+- **在对话中检验一个解释。** 打开海王星交互案例，直接发送示例问题，或在中间输入框改成自己的问题。Agent 按需读入档案，Scryer Prolog 检验候选假说。你可以在同一条对话里查阅证据、追问，或者在出现预报坐标后确认执行模拟观测。[天王星轨道异常 · 交互体验](https://science.inspiralai.com/?case=neptune-lab)
+
+[查看工作台首屏改版对照](docs/images/neptune-demo-comparison.webp) · [查看一次案例对话](docs/images/neptune-agent-session.webp)
 
 ## 本地运行
 
 使用 Node.js 24 和 pnpm 11.25.0。克隆后即可浏览案例、修改界面和运行测试，这些操作都无需模型密钥。
 
 ```sh
-git clone https://github.com/miracle121388-a11y/science.git
+git clone https://github.com/sporeking/science.git
 cd science
 pnpm install --frozen-lockfile
 pnpm start
