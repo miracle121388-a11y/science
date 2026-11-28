@@ -40,7 +40,6 @@ import {examples} from './examples.js';
 import {evaluate} from './engine.js';
 import {guideResearch, researchFingerprint} from './guided-research.js';
 import {predictionParameters, resolveResearchAction} from './research-actions.js';
-import {updateDemoComposer} from './neptune-demo.js';
 const $ = (s) => document.querySelector(s),
   byId = new Map(),
   busy = new Set();
@@ -49,6 +48,9 @@ let capabilities = {};
 const outlines = new Map();
 const labUiStates = new WeakMap();
 const guidedRuns = new WeakMap();
+const draftSaves = new Map();
+let threadSession, threadGroups = new WeakMap();
+const neptuneQuestion = '天王星的实际位置为什么偏离预测约 133 角秒？请比较可能的解释，并用观测资料检验。';
 let bookView, bookKey, bookSession, bookMemory;
 function getLabUiState(s) {
   if (!s) return null;
@@ -105,12 +107,17 @@ function create() {
   return s;
 }
 function persist(s) {
+  clearTimeout(draftSaves.get(s));
+  draftSaves.delete(s);
   s.updated = Date.now();
   return saveSession(s).catch((e) => notify('本机保存失败：' + e.message));
 }
 let selectionRevision = 0;
 async function select(s) {
-  if (here() && here() !== s) pauseGuidedRun(here());
+  if (here() && here() !== s) {
+    pauseGuidedRun(here());
+    if (draftSaves.has(here())) persist(here());
+  }
   const revision = ++selectionRevision;
   const referenceId = s?.reference || (s?.caseSource?.isReference ? 'pluto' : null);
   if (referenceId) {
@@ -141,10 +148,16 @@ async function select(s) {
   fresh();
   const caseQuery = s?.reference ? '?case=' + s.reference : '';
   history.replaceState(null, '', location.pathname + caseQuery + (s ? '#' + s.id : ''));
+  if (s?.reference === 'neptune-lab' && !s.messages.length && !s.neptunePromptOffered) {
+    if (!s.draft) s.draft = neptuneQuestion;
+    s.neptunePromptOffered = true;
+    persist(s);
+  }
   $('#prompt').value = s?.draft || '';
   document.body.classList.remove('rail-open', 'files-open');
   document.querySelector('.scrim').hidden = true;
   render();
+  syncPromptHeight();
   const stream = $('.agent-stream');
   stream.scrollTop = s?.messages.length ? stream.scrollHeight : 0;
   if (
@@ -314,7 +327,9 @@ function render() {
   const neptuneDemo = s?.reference === 'neptune-lab';
   const guiding = guidedRuns.get(s);
   document.body.classList.toggle('neptune-demo', neptuneDemo);
-  updateDemoComposer(neptuneDemo);
+  const stream = $('.agent-stream');
+  const followConversation = neptuneDemo && stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
+  $('#send .workspace-send-label').textContent = neptuneDemo ? (messages.length ? '发送' : '开始研究') : '提交问题';
   const currentSt = stateOf(s);
   const canForkCase = Boolean(
     s &&
@@ -332,7 +347,7 @@ function render() {
     }
   }
   $('#composer').classList.toggle('live-discovery', live);
-  $('#send').disabled = busy.has(active) || (live && !capabilities.configured);
+  $('#send').disabled = busy.has(active) || Boolean(guiding) || (live && !capabilities.configured);
   drawDiscoveryRequest(s);
   $('#taskMenu').hidden = live;
   $('#composer .composer-options').hidden = live;
@@ -342,12 +357,11 @@ function render() {
     const stagedIds = new Set((s.stagedEvidence || []).map((ev) => ev.id));
     const groundedIds = new Set(activeDiscoveryEvidence(s).map((ev) => ev.id));
     const toolHost = el('div');
-    if (neptuneDemo) evidenceChoices.replaceChildren(toolHost);
-    else {
-      const drawer = el('details', null, 'ns-manual-tools');
-      drawer.append(el('summary', '手动研究工具'), toolHost);
-      evidenceChoices.replaceChildren(drawer);
-    }
+    const drawer = el('details', null, 'ns-manual-tools');
+    drawer.open = Boolean(getLabUiState(s).toolsOpen);
+    drawer.ontoggle = () => { getLabUiState(s).toolsOpen = drawer.open; };
+    drawer.append(el('summary', neptuneDemo ? '研究工具' : '手动研究工具'), toolHost);
+    evidenceChoices.replaceChildren(drawer);
     evidenceChoices.hidden = false;
     renderEvidenceChoices(toolHost, {
       neptuneLab: s.reference === 'neptune-lab',
@@ -395,7 +409,7 @@ function render() {
       renderDiscoveryBrief({
         hasTurns: neptuneDemo ? messages.length > 0 : messages.some((message) => message.discovery),
         neptuneLab: neptuneDemo,
-        onStart: () => conductResearch(s, () => submitDiscovery(s,
+        onStart: neptuneDemo ? undefined : () => conductResearch(s, () => submitDiscovery(s,
           '请分析当前异常与已有知识，提出竞争假说，选择最能区分它们的下一步。', '提出竞争假说', [])),
         busy: busy.has(active) || Boolean(guiding),
         configured: capabilities.configured,
@@ -407,27 +421,35 @@ function render() {
       }),
     );
   const root = $('#messages');
+  if (threadSession !== s) {
+    threadSession = s;
+    threadGroups = new WeakMap();
+  }
+  const focusInThread = root.contains(document.activeElement) ? document.activeElement : null;
   root.replaceChildren();
   for (const [index, m] of messages.entries()) {
-    // The completed turn already includes the submitted evidence and engine results.
-    if (neptuneDemo && m.agentStep && index !== messages.length - 1) continue;
+    const previous = neptuneDemo && threadGroups.get(m);
+    const selected = Boolean(m.discovery && s.selectedState === m.stateId);
+    if (previous && (m.agentStep || m.role === 'user' || (m.discovery && !selected && !previous.selected))) {
+      root.append(previous.group);
+      continue;
+    }
     const group = el('div', null, 'turn ' + m.role);
     if (m.entryId) group.id = 'turn-' + m.entryId;
-    if (m.role === 'user') {
-      if (neptuneDemo && m.agentStep) {
-        group.className = 'turn agent-step';
-        group.append(el('p', m.agentStep, 'question'));
-      } else group.append(el('p', m.content, 'question'));
+    if (neptuneDemo && m.agentStep) {
+      const evidence = m.discoveryEvidences || [];
+      const tool = evidence.some(item => item.simulation) ? '模拟望远镜' : evidence.length ? '档案检索' : '推演';
+      group.className = 'turn agent-step';
+      group.append(el('div', '象理 · ' + tool, 'byline'));
+      if (!evidence.length) group.append(el('p', m.agentStep, 'thread-action'));
+      for (const item of evidence) group.append(renderDiscoveryEvidence(item));
+    } else if (m.role === 'user') {
+      if (neptuneDemo) group.append(el('div', '你', 'byline'));
+      group.append(el('p', m.content, 'question'));
       if (m.discoveryEvidence) group.append(renderDiscoveryEvidence(m.discoveryEvidence));
       for (const ev of m.discoveryEvidences || []) group.append(renderDiscoveryEvidence(ev));
     } else {
-      if (!neptuneDemo) group.append(
-        el(
-          'div',
-          m.provider === '本地计算' ? '象理 · 本地计算' : '象理',
-          'byline',
-        ),
-      );
+      group.append(el('div', m.provider === '本地计算' ? '象理 · 本地计算' : '象理', 'byline'));
       if (m.error) {
         group.append(el('p', m.error, 'error'));
         if (m.retry && !busy.has(s.id) && !guiding &&
@@ -435,17 +457,11 @@ function render() {
           group.append(button('重试', () => conductResearch(s, () => run(s, m.retry, m))));
       }
       if (m.discovery) {
-        const selected = s.selectedState === m.stateId;
         const blockedByError = neptuneDemo && messages.at(-1)?.retry?.parentId === m.stateId;
-        const drawTurn = () => renderDiscoveryTurn(m, {
+        const turn = renderDiscoveryTurn(m, {
           canContinue: !busy.has(active) && !guiding && selected && !blockedByError,
           neptuneLab: neptuneDemo,
           action: inspectAction(s, m).action,
-          focusAnswer: () => {
-            const manual = $('#demoManual');
-            if (manual) manual.open = true;
-            $('#prompt').focus();
-          },
           executeAction: (action) => conductResearch(s, () => executeResearchAction(s, m, action)),
           inspect: () => {
             selectDiscoveryState(s, m.stateId);
@@ -465,11 +481,7 @@ function render() {
           },
           onNumericalChange: () => {
             persist(s);
-            if (neptuneDemo && selected) {
-              render();
-              const audit = document.getElementById('turn-' + m.entryId)?.querySelector('.ns-audit-details');
-              if (audit) audit.open = true;
-            }
+            if (neptuneDemo && s.selectedState === m.stateId) render();
           },
           useSuggestion: (suggestion) => fillDiscoveryPrompt(s, suggestion),
           submitSuggestion:
@@ -480,18 +492,12 @@ function render() {
                 }
               : null,
         });
-        if (neptuneDemo && !selected) {
-          const archive = el('details', null, 'ns-past-turn');
-          archive.append(el('summary', `${m.stateId} · ${m.discovery.title}`));
-          archive.ontoggle = () => {
-            if (archive.open && archive.childElementCount === 1) archive.append(drawTurn());
-          };
-          group.append(archive);
-        } else {
-          group.append(drawTurn());
-          if (m.pauseNote && !guiding && !busy.has(active))
-            group.append(el('p', m.pauseNote, 'ns-guided-status'));
-        }
+        // Keep nested evidence, numerical controls and focus intact while another turn runs.
+        const openAudit = previous && previous.group.querySelector('.ns-audit-details[open]');
+        if (openAudit) turn.querySelector('.ns-audit-details')?.replaceWith(openAudit);
+        group.append(turn);
+        if (selected && m.pauseNote && !guiding && !busy.has(active))
+          group.append(el('p', m.pauseNote, 'ns-guided-status'));
       }
       if (m.plan) {
         const p = m.plan;
@@ -578,12 +584,14 @@ function render() {
         }
       }
     }
+    if (neptuneDemo) threadGroups.set(m, {group, selected});
     root.append(group);
   }
+  if (focusInThread?.isConnected) focusInThread.focus({preventScroll: true});
   if (busy.has(active)) {
     const task = el('div', null, guiding ? 'ns-guided-status' : 'pending');
     const status = el('span', guiding
-      ? `第 ${guiding.round} 轮 · ${guiding.paused ? '本轮完成后暂停' : '正在推演与校验…'}`
+      ? `象理 · ${guiding.paused ? '本轮完成后暂停' : guiding.activity}`
       : live ? '正在分析本轮输入…' : '正在等待 DeepSeek…');
     status.setAttribute('role', 'status');
     task.append(status);
@@ -624,6 +632,7 @@ function render() {
   drawCasebook(s);
   if (!messages.length && !stateOf(s) && screen === 'active')
     root.append(el('p', '在下方输入要研究的问题。', 'record-empty'));
+  if (followConversation && (guiding || busy.has(active))) stream.scrollTop = stream.scrollHeight;
 }
 function showSymbolNode(node, inspect) {
   bookView?.revealNode(node, inspect);
@@ -795,7 +804,6 @@ function drawCasebook(s) {
     states,
     index: states.indexOf(selected),
     isReference: curated ? isExample : source.isReference === true,
-    hideScores: live,
     sourceUrl: source.sourceUrl,
     sourceTitle: isPluto ? '打开原始案例' : source.sourceTitle,
     sourceNote: source.scienceNote,
@@ -1076,11 +1084,13 @@ async function run(s, opts, retry) {
     const files = s.files.slice(-12),
       pics = files.filter((f) => f.data);
     if (pics.length > 2) throw Error('每次模型请求最多分析两张图像，请移除其余图像后重试。');
-    const history = opts.phase === 'discovery' ? [] : s.messages.map((m) => ({
-      role: m.role,
-      content: m.content || JSON.stringify(m.result || m.plan || ''),
-    }));
-    if (history.at(-1)?.role === 'user') history.pop();
+    const history = opts.phase === 'discovery'
+      ? discoveryHistory(s, opts.parentId)
+      : s.messages.map((m) => ({
+          role: m.role,
+          content: m.content || JSON.stringify(m.result || m.plan || ''),
+        }));
+    if (opts.phase !== 'discovery' && history.at(-1)?.role === 'user') history.pop();
     const body = {
       ...opts,
       history,
@@ -1101,6 +1111,11 @@ async function run(s, opts, retry) {
       depth: opts.depth,
     };
     if (response.discovery) {
+      const guide = guidedRuns.get(s);
+      if (guide) {
+        guide.activity = '正在用 Scryer Prolog 校验假说…';
+        if (here() === s) render();
+      }
       const mergedEvidence = [...(opts.context?.evidence || [])];
       for (const obs of response.discovery.observations || []) {
         if (obs?.id && !mergedEvidence.some((x) => x.id === obs.id)) mergedEvidence.push(obs);
@@ -1189,6 +1204,7 @@ function fillDiscoveryPrompt(session, suggestion) {
   $('#prompt').value = session.draft;
   syncPromptHeight();
   drawDiscoveryRequest(session);
+  persist(session);
   $('#prompt').focus();
 }
 function stageDiscoveryObservation(session, item, suggestedPrompt) {
@@ -1220,25 +1236,39 @@ function selectDiscoveryState(session, id) {
 function discoveryEntry(session) {
   return session?.messages?.find((message) => message.stateId === session.selectedState);
 }
+function discoveryLineage(session, stateId) {
+  const states = new Map(allStates(session).map(state => [state.id, state]));
+  const entries = new Map(session.messages.filter(message => message.stateId).map(message => [message.stateId, message]));
+  const lineage = [];
+  const seen = new Set();
+  let state = states.get(stateId);
+  while (state && !seen.has(state.id)) {
+    seen.add(state.id);
+    if (entries.has(state.id)) lineage.push(entries.get(state.id));
+    state = states.get(state.parent);
+  }
+  return lineage.reverse();
+}
+
+function discoveryHistory(session, parentId) {
+  const history = [];
+  for (const entry of discoveryLineage(session, parentId)) {
+    if (!entry.discovery) continue;
+    const fromUser = entry.context?.userRequested ?? !entry.context?.agentInitiated;
+    if (entry.prompt && fromUser) history.push({role: 'user', content: entry.prompt});
+    history.push({role: 'assistant', content: entry.discovery.title + '\n' + entry.discovery.summary});
+  }
+  return history.slice(-10);
+}
+
 function activeDiscoveryEvidence(session, stateId = session?.selectedState) {
   if (!session) return [];
-  const states = allStates(session);
-  const byStateId = new Map(states.map((st) => [st.id, st]));
-  const chainIds = [];
-  let cur = byStateId.get(stateId) || stateOf(session);
-  const guard = new Set();
-  while (cur && !guard.has(cur.id)) {
-    guard.add(cur.id);
-    chainIds.unshift(cur.id);
-    cur = cur.parent ? byStateId.get(cur.parent) : null;
-  }
   const out = new Map();
   for (const ev of session.seedEvidence || []) {
     if (ev?.id) out.set(ev.id, ev);
   }
-  for (const sid of chainIds) {
-    const entry = session.messages.find((m) => m.stateId === sid);
-    for (const ev of entry?.context?.evidence || []) {
+  for (const entry of discoveryLineage(session, stateId || stateOf(session)?.id)) {
+    for (const ev of entry.context?.evidence || []) {
       if (ev?.id) out.set(ev.id, ev);
     }
   }
@@ -1271,7 +1301,7 @@ function pauseGuidedRun(session) {
 async function conductResearch(session, first) {
   if (busy.has(session.id) || guidedRuns.has(session) || here() !== session) return;
   if (session.reference !== 'neptune-lab') return first();
-  const control = {round: 1, paused: false};
+  const control = {activity: '', paused: false};
   guidedRuns.set(session, control);
   const prior = discoveryEntry(session);
   try {
@@ -1279,7 +1309,7 @@ async function conductResearch(session, first) {
       first,
       initialFingerprint: researchFingerprint(stateOf(session), prior, activeDiscoveryEvidence(session)),
       isCurrent: entry => !control.paused && here() === session && session.selectedState === entry.stateId,
-      onRound: round => { control.round = round; },
+      onRound: () => { control.activity = '正在分析研究问题…'; },
       inspect: entry => inspectAction(session, entry),
       execute: (entry, action) => executeResearchAction(session, entry, action),
     });
@@ -1289,15 +1319,7 @@ async function conductResearch(session, first) {
     await persist(session);
   } finally {
     guidedRuns.delete(session);
-    if (here() === session) {
-      render();
-      const latest = session.messages.at(-1);
-      if (!control.paused && latest?.stateId && latest.stateId === session.selectedState) {
-        const stream = $('.agent-stream');
-        const card = document.getElementById('turn-' + latest.entryId);
-        if (card) stream.scrollTop += card.getBoundingClientRect().top - stream.getBoundingClientRect().top - 12;
-      }
-    }
+    if (here() === session) render();
   }
 }
 
@@ -1342,7 +1364,9 @@ function submitDiscovery(session, text, agentStep = null, actionEvidence) {
         kind: 'attachment',
       })),
   ];
-  const request = agentStep || session.discoverySuggestion?.label;
+  const preset = session.discoverySuggestion;
+  const request = agentStep || preset?.label;
+  const agentInitiated = Boolean(agentStep || preset?.prompt === text);
   if (!actionEvidence) {
     delete session.discoverySuggestion;
     session.stagedEvidence = [];
@@ -1350,7 +1374,7 @@ function submitDiscovery(session, text, agentStep = null, actionEvidence) {
     $('#prompt').value = '';
   }
   session.messages.push({
-    role: 'user',
+    role: session.reference === 'neptune-lab' && agentStep ? 'assistant' : 'user',
     ...(agentStep ? {agentStep} : {}),
     content: text,
     discoveryKind: staged.length ? 'evidence' : 'input',
@@ -1362,7 +1386,8 @@ function submitDiscovery(session, text, agentStep = null, actionEvidence) {
     parentId: parent?.id || null,
     submittedItems: staged,
     context: {
-      agentInitiated: Boolean(agentStep),
+      agentInitiated,
+      userRequested: !agentStep,
       phenomenon: session.phenomenon || phenomenon,
       neptuneLab: session.reference === 'neptune-lab',
       priorVerification: parent?.prolog,
@@ -1420,11 +1445,9 @@ $('#composer').onsubmit = (e) => {
   }
   if (isDiscovery(here())) {
     const session = here();
-    const suggestion = session.discoverySuggestion;
-    const presetLabel = suggestion?.prompt === text ? suggestion.label : null;
-    const drawer = $('#demoManual');
+    const drawer = $('#discoveryEvidence .ns-manual-tools');
     if (drawer) drawer.open = false;
-    conductResearch(session, () => submitDiscovery(session, text, presetLabel));
+    conductResearch(session, () => submitDiscovery(session, text));
     return;
   }
   if (document.body.dataset.screen === 'start') {
@@ -1440,9 +1463,23 @@ $('#prompt').onkeydown = (e) => {
   }
 };
 $('#prompt').oninput = () => {
-  if (here()) here().draft = $('#prompt').value;
+  const session = here();
+  if (session) {
+    session.draft = $('#prompt').value;
+    if (session.reference === 'neptune-lab') {
+      clearTimeout(draftSaves.get(session));
+      draftSaves.set(session, setTimeout(() => persist(session), 500));
+    }
+  }
   syncPromptHeight();
 };
+window.addEventListener('pagehide', () => {
+  const session = here();
+  if (session?.reference === 'neptune-lab') {
+    try { sessionStorage.setItem('xiangli-draft:' + session.id, session.draft || ''); } catch {}
+  }
+  for (const pending of draftSaves.keys()) persist(pending);
+});
 $('#newSession').onclick = () => {
   select(null);
   $('#prompt').focus();
@@ -1488,6 +1525,7 @@ async function openWalkthrough(id, initialState, restart = false) {
       s.messages = [];
       s.stagedEvidence = [];
       s.draft = '';
+      delete s.neptunePromptOffered;
       delete s.selectedState;
       delete s.discoverySuggestion;
       labUiStates.delete(s);
@@ -1751,6 +1789,18 @@ if (capabilities.cloud)
 try {
   const resumed = [];
   for (const s of await loadSessions()) {
+    // A reload can interrupt IndexedDB before a debounced draft write completes.
+    if (s?.reference === 'neptune-lab') {
+      try {
+        const key = 'xiangli-draft:' + s.id;
+        const recovered = sessionStorage.getItem(key);
+        if (recovered !== null) {
+          s.draft = recovered;
+          sessionStorage.removeItem(key);
+          persist(s);
+        }
+      } catch {}
+    }
     if (isDiscovery(s) && s.exerciseStates) {
       const archive = await loadReference('neptune');
       s.states = [...s.exerciseStates.map((id) => archive.states.find((state) => state.id === id)), ...(s.states || [])];

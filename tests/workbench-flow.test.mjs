@@ -11,6 +11,7 @@ import {
   renderEvidenceChoices,
   seedDiscoveryState,
 } from '../public/live-discovery.js';
+import {renderNeptuneBrief, renderNeptuneTrace} from '../public/neptune-demo.js';
 import {readArchive} from '../public/discovery.js';
 import {validateDiagram} from '../public/graph-edit.js';
 import {neptuneCase} from '../public/neptune-case.js';
@@ -312,6 +313,32 @@ test('archive forks clone prior states and do not reconstruct live evidence', as
   assert.equal(forkedPluto.selectedState, 'S6');
   assert.deepEqual(forkedPluto.states, plutoCase.states.slice(0, 7));
   assert.deepEqual(forkedPluto.groundedEvidence, []);
+});
+
+test('the lab offers real case references and reports only recorded engine work in the thread', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = createMiniDom();
+  try {
+    const intro = renderNeptuneBrief({configured: true, hasTurns: false});
+    // Sending the editable composer draft is the single entry point for live research.
+    assert.equal(intro.findAll(node => node.tagName === 'BUTTON').length, 0);
+    const hrefs = intro.findAll(node => node.tagName === 'A').map(link => new URL(link.href, 'https://example.test').searchParams);
+    assert.deepEqual(hrefs.map(params => params.get('case')), ['neptune', 'pluto']);
+    for (const [index, archive] of [neptuneCase, plutoCase].entries()) {
+      assert.ok(archive.states.some(state => state.id === hrefs[index].get('state')));
+    }
+    const failed = renderNeptuneTrace({prologVerification: {ok: false, error: '执行中断'}}, null, false);
+    assert.match(failed.textContent, /执行中断/);
+    assert.doesNotMatch(failed.textContent, /未推出冲突|数值检验|模拟观测支持/);
+    const outcome = renderNeptuneTrace({
+      prologVerification: {ok: true, clauseCount: 12},
+      prunedStates: [{shortTitle: '单台仪器偏差', prolog: {ok: true, conflicts: [{detail: 'three_stations'}]}}],
+    }, null, false);
+    assert.match(outcome.textContent, /12/);
+    assert.match(outcome.textContent, /单台仪器偏差/);
+  } finally {
+    globalThis.document = previousDocument;
+  }
 });
 
 test('Neptune workbench offers staged prompts for editing without attaching evidence', () => {

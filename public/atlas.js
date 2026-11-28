@@ -22,9 +22,7 @@ export function focusGraphNode(id, notify = true) {
 }
 const WIDTH_STORAGE_KEY = 'xiangli.knowledgeWidth';
 const COLLAPSED_STORAGE_KEY = 'xiangli.knowledgeCollapsed';
-function defaultKnowledgeWidth() {
-  return document.body.classList.contains('neptune-demo') ? 44 : 55;
-}
+const DEFAULT_KNOWLEDGE_WIDTH = 55;
 const MIN_KNOWLEDGE_WIDTH = 28;
 const MAX_KNOWLEDGE_WIDTH = 68;
 
@@ -154,13 +152,13 @@ export function graphEditor(apply) {
     };
     studioSplit.onpointerup = endResize;
     studioSplit.onpointercancel = endResize;
-    studioSplit.ondblclick = () => applyKnowledgeWidth(defaultKnowledgeWidth());
+    studioSplit.ondblclick = () => applyKnowledgeWidth(DEFAULT_KNOWLEDGE_WIDTH);
     studioSplit.onkeydown = (event) => {
-      const current = Number(studioSplit.getAttribute('aria-valuenow')) || defaultKnowledgeWidth();
+      const current = Number(studioSplit.getAttribute('aria-valuenow')) || DEFAULT_KNOWLEDGE_WIDTH;
       const next = {
         ArrowLeft: current + 3,
         ArrowRight: current - 3,
-        Home: defaultKnowledgeWidth(),
+        Home: DEFAULT_KNOWLEDGE_WIDTH,
       };
       if (!(event.key in next)) return;
       event.preventDefault();
@@ -209,8 +207,6 @@ function inspect(node) {
         };
         $('#prompt').value = '请解释「' + node.label + '」与相关节点之间的推理关系。';
         d.close();
-        const manual = $('#demoManual');
-        if (manual) manual.open = true;
         $('#prompt').focus();
         $('#prompt').scrollIntoView({block: 'nearest'});
       },

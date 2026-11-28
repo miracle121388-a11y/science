@@ -1,5 +1,5 @@
 import {button, el, nf} from './ui.js';
-import {renderNeptuneBrief, renderNeptuneFinding} from './neptune-demo.js';
+import {renderNeptuneBrief, renderNeptuneTrace} from './neptune-demo.js';
 import {evaluate} from './engine.js';
 import {hasVerifiedDiscovery, resolveResearchAction} from './research-actions.js';
 import {appendState} from './discovery.js';
@@ -1307,7 +1307,7 @@ export function renderDiscoveryBrief({
   forkedFrom,
   onStart,
 }) {
-  if (neptuneLab) return renderNeptuneBrief({hasTurns, busy, configured, restart, onStart});
+  if (neptuneLab) return renderNeptuneBrief({hasTurns, busy, configured, restart});
   const card = el('section', null, 'case-exercise ns-brief-card');
   const head = el('div', null, 'ns-brief-top');
   const titleText = forkedFrom
@@ -1567,73 +1567,8 @@ function renderNumericalKernel(entry, model, onParameterChange) {
   return host;
 }
 
-export function renderDiscoveryTurn(
-  entry,
-  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange, neptuneLab = false, groundedIds = [], executeAction, focusAnswer, action: selectedAction},
-) {
+function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange}) {
   const turn = entry.discovery;
-  const block = el('section', null, 'discovery-turn ns-turn-card');
-  const run = turn.numericalError
-    ? {ok: false, errors: [turn.numericalError]}
-    : turn.numericalModel ? evaluate(turn.numericalModel, entry.numericalOverrides || {}) : null;
-  const numericalFailure = Boolean(run && (!run.ok || run.checks.some(c => !c.passed)));
-  const action = selectedAction === undefined ? resolveResearchAction(turn, {
-    archives: neptuneLab ? NEPTUNE_OBSERVATION_ARCHIVES : [],
-    groundedIds,
-    evidence: entry.context?.evidence || [],
-    verification: entry.prologVerification,
-    numericalFailure,
-  }) : selectedAction;
-
-
-  const verified = hasVerifiedDiscovery(entry.prologVerification, {
-    neptuneLab, numericalFailure, evidence: entry.context?.evidence || [],
-  });
-  function verdictFor(status) {
-    if (neptuneLab && status === 'verified') {
-      return verified ? {...VERDICT_META.verified, label: '模拟观测支持'} : VERDICT_META.proposed;
-    }
-    return VERDICT_META[status] || VERDICT_META.proposed;
-  }
-
-  // Turn Header
-  const head = el('header', null, 'ns-turn-head');
-  const titleRow = el('div', null, 'ns-turn-title-row');
-  if (entry.stateId) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
-  titleRow.append(el('h2', turn.title));
-  head.append(titleRow);
-  if (neptuneLab) head.append(el('span', 'Agent 分析', 'demo-summary-label'));
-  head.append(el('p', turn.summary, 'ns-turn-summary'));
-  const ver = entry.prologVerification;
-  const counts = [
-    `${turn.groundedFacts?.length || 0} 条接地事实`,
-    `${entry.prunedStates?.length || 0} 个冲突分支`,
-    ver?.ok === true ? '符号查询已执行' : '符号校验待完成',
-  ];
-  if (!neptuneLab) head.append(el('p', counts.join(' · '), 'ns-muted-note'));
-
-  if (!neptuneLab && Array.isArray(entry.prunedStates) && entry.prunedStates.length) {
-    const prunedBar = el('div', null, 'ns-pruned-callout');
-    prunedBar.append(
-      el('span', `✂ 本轮证伪剪枝 ${entry.prunedStates.length} 条冲突分支：`, 'ns-pruned-label'),
-    );
-    for (const ps of entry.prunedStates) {
-      const b = button(
-        `${ps.id} · ${ps.shortTitle || ps.title}`,
-        () => selectPrunedState?.(ps.id),
-        'ns-pruned-pill',
-      );
-      b.title = ps.diagnosis || '点击在状态搜索树与符号库中查看冲突证明';
-      prunedBar.append(b);
-    }
-    head.append(prunedBar);
-  }
-  block.append(head);
-  if (neptuneLab) block.append(renderNeptuneFinding(entry, run, verified));
-
-  // Full technical audit stays accessible without dominating the narrative.
-  const audit = el('details', null, 'ns-audit-details');
-  audit.append(el('summary', '查看证据与规则'));
   // Stage 1: Data Grounding
   const stage1 = el('section', null, 'ns-stage');
   const s1Head = el('div', null, 'ns-stage-head');
@@ -1744,21 +1679,6 @@ export function renderDiscoveryTurn(
     stage2.append(patchBox);
   }
   audit.append(stage2);
-  if (turn.hypotheses?.length) {
-    const overview = el('section', null, 'ns-hypothesis-overview');
-    overview.append(el('h3', neptuneLab ? '候选解释' : '本轮假说检验'));
-    for (const hyp of turn.hypotheses) {
-      const verdict = verdictFor(hyp.status);
-      const item = el('article', null, `discovery-hypothesis ${verdict.cls}`);
-      const header = el('header');
-      header.append(el('h4', hyp.label), el('span', verdict.label, `discovery-verdict ${verdict.cls}`));
-      item.append(header);
-      if (!neptuneLab) item.append(el('p', hyp.test || hyp.mechanism));
-      overview.append(item);
-    }
-    block.append(overview);
-  }
-
   // Stage 3: Dual-Engine Verification (Scryer Prolog WASM + Numerical Kernel)
   const stage3 = el('section', null, 'ns-stage');
   const s3Head = el('div', null, 'ns-stage-head');
@@ -1846,6 +1766,96 @@ export function renderDiscoveryTurn(
     stage3.append(renderNumericalKernel(entry, turn.numericalModel, onNumericalChange));
   }
   audit.append(stage3);
+}
+
+export function renderDiscoveryTurn(
+  entry,
+  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange, neptuneLab = false, groundedIds = [], executeAction, action: selectedAction},
+) {
+  const turn = entry.discovery;
+  const block = el('section', null, neptuneLab ? 'discovery-turn demo-reply' : 'discovery-turn ns-turn-card');
+  const run = turn.numericalError
+    ? {ok: false, errors: [turn.numericalError]}
+    : turn.numericalModel ? evaluate(turn.numericalModel, entry.numericalOverrides || {}) : null;
+  const numericalFailure = Boolean(run && (!run.ok || run.checks.some(c => !c.passed)));
+  const action = selectedAction === undefined ? resolveResearchAction(turn, {
+    archives: neptuneLab ? NEPTUNE_OBSERVATION_ARCHIVES : [],
+    groundedIds,
+    evidence: entry.context?.evidence || [],
+    verification: entry.prologVerification,
+    numericalFailure,
+  }) : selectedAction;
+
+  const verified = hasVerifiedDiscovery(entry.prologVerification, {
+    neptuneLab, numericalFailure, evidence: entry.context?.evidence || [],
+  });
+  function verdictFor(status) {
+    if (neptuneLab && status === 'verified') {
+      return verified ? {...VERDICT_META.verified, label: '模拟观测支持'} : VERDICT_META.proposed;
+    }
+    return VERDICT_META[status] || VERDICT_META.proposed;
+  }
+
+  // Turn Header
+  const head = el('header', null, 'ns-turn-head');
+  const titleRow = el('div', null, 'ns-turn-title-row');
+  if (entry.stateId && !neptuneLab) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
+  if (neptuneLab) head.append(renderNeptuneTrace(entry, run, verified));
+  titleRow.append(el('h2', turn.title));
+  head.append(titleRow);
+  head.append(el('p', turn.summary, 'ns-turn-summary'));
+  const ver = entry.prologVerification;
+  const counts = [
+    `${turn.groundedFacts?.length || 0} 条接地事实`,
+    `${entry.prunedStates?.length || 0} 个冲突分支`,
+    ver?.ok === true ? '符号查询已执行' : '符号校验待完成',
+  ];
+  if (!neptuneLab) head.append(el('p', counts.join(' · '), 'ns-muted-note'));
+
+  if (!neptuneLab && Array.isArray(entry.prunedStates) && entry.prunedStates.length) {
+    const prunedBar = el('div', null, 'ns-pruned-callout');
+    prunedBar.append(
+      el('span', `✂ 本轮证伪剪枝 ${entry.prunedStates.length} 条冲突分支：`, 'ns-pruned-label'),
+    );
+    for (const ps of entry.prunedStates) {
+      const b = button(
+        `${ps.id} · ${ps.shortTitle || ps.title}`,
+        () => selectPrunedState?.(ps.id),
+        'ns-pruned-pill',
+      );
+      b.title = ps.diagnosis || '点击在状态搜索树与符号库中查看冲突证明';
+      prunedBar.append(b);
+    }
+    head.append(prunedBar);
+  }
+  block.append(head);
+
+  // Full technical audit stays accessible without dominating the narrative.
+  const audit = el('details', null, 'ns-audit-details');
+  audit.append(el('summary', '查看证据与规则'));
+  if (!neptuneLab && turn.hypotheses?.length) {
+    const overview = el('section', null, 'ns-hypothesis-overview');
+    overview.append(el('h3', '本轮假说检验'));
+    for (const hyp of turn.hypotheses) {
+      const verdict = verdictFor(hyp.status);
+      const item = el('article', null, `discovery-hypothesis ${verdict.cls}`);
+      const header = el('header');
+      header.append(el('h4', hyp.label), el('span', verdict.label, `discovery-verdict ${verdict.cls}`));
+      item.append(header);
+      item.append(el('p', hyp.test || hyp.mechanism));
+      overview.append(item);
+    }
+    block.append(overview);
+  }
+
+  function populateAudit() {
+    populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange});
+  }
+  if (neptuneLab) {
+    audit.ontoggle = () => {
+      if (audit.open && audit.childElementCount === 1) populateAudit();
+    };
+  } else populateAudit();
   block.append(audit);
 
   // Show only the selected research action; never a permanent tool menu.
@@ -1853,8 +1863,7 @@ export function renderDiscoveryTurn(
     const next = el('section', null, 'ns-stage ns-agent-action');
     if (action.action === 'request_experiment') {
       const {longitudeDeg, toleranceDeg} = action.parameters;
-      next.append(el('h3', '模拟望远镜'), el('strong', `观测黄经 ${longitudeDeg}° ± ${toleranceDeg}°`));
-      next.append(el('p', '确认后，模拟望远镜将在预测范围内比对星图，并把巡天报告交给 Agent。'));
+      next.append(el('p', `要用模拟望远镜检查黄经 ${longitudeDeg}° ± ${toleranceDeg}° 吗？确认后，我会用星图比对这片天区。`));
     } else if (action.action === 'conclude') {
       if (!neptuneLab) next.append(el('h3', '研究结论'), el('strong', action.label), el('p', action.reason));
     } else {
@@ -1869,7 +1878,7 @@ export function renderDiscoveryTurn(
     if (action.action === 'ask_user' && neptuneLab) {
       if (action.prompt && action.prompt !== action.reason && action.prompt !== action.label)
         next.append(el('p', action.prompt));
-      if (focusAnswer) next.append(button('补充研究资料', focusAnswer, 'primary-btn'));
+      // The composer stays available directly below this question.
     } else if (action.action === 'ask_user' && submitSuggestion) {
       next.append(button('按此方向继续分析', () => submitSuggestion(action), 'tool-btn'));
     } else if (action.action !== 'conclude' && executeAction && submitSuggestion) {

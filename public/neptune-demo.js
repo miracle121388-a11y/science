@@ -1,100 +1,71 @@
 import {button, el} from './ui.js';
 import {predictionParameters} from './research-actions.js';
 
-// Keep the same form and listeners when moving between the demo and the workbench.
-export function updateDemoComposer(neptuneLab) {
-  const composer = document.querySelector('#composer');
-  const drawer = document.querySelector('#demoManual');
-  // A saved or manually adjusted pane width takes precedence over the demo default.
-  if (!document.querySelector('.studio').style.getPropertyValue('--knowledge-width')) {
-    document.querySelector('#studioSplit').setAttribute('aria-valuenow', neptuneLab ? '44' : '55');
-  }
-  if (neptuneLab && !drawer) {
-    const details = el('details');
-    details.id = 'demoManual';
-    details.append(el('summary', '提问与手动工具'));
-    composer.before(details);
-    details.append(composer);
-  } else if (!neptuneLab && drawer) {
-    drawer.replaceWith(composer);
-  }
-}
-
-export function renderNeptuneBrief({hasTurns, busy, configured, restart, onStart}) {
-  const card = el('section', null, hasTurns ? 'demo-case-heading' : 'demo-brief');
+export function renderNeptuneBrief({hasTurns, busy, configured, restart}) {
+  const brief = el('section', null, 'demo-conversation-intro');
   if (hasTurns) {
-    card.append(el('h2', '天王星的轨道偏差'));
     if (restart) {
       const reset = button('重新开始', restart, 'ns-brief-link');
       reset.disabled = busy;
-      card.append(reset);
+      brief.append(reset);
     }
-    return card;
+    return brief;
   }
-
-  card.append(
-    el('p', '1845 年  /  神经符号科学发现', 'demo-dateline'),
-    el('h2', '天王星为何偏离了预测轨道？'),
+  brief.append(
+    el('h2', '从天王星的轨道偏差开始'),
+    el('p', '1845 年，天王星的观测黄经与七行星星历相差约 133″。我可以比对案例档案，提出候选解释，再用 Prolog 检查哪些解释与观测冲突。'),
   );
-  const reading = el('figure', null, 'demo-reading');
-  const amount = el('strong', '133');
-  amount.append(el('span', '″'));
-  amount.setAttribute('aria-label', '约 133 角秒');
-  const scale = el('div', null, 'demo-arc-scale');
-  scale.setAttribute('aria-hidden', 'true');
-  for (const value of [0, 60, 120, 180]) scale.append(el('span', String(value)));
-  reading.append(amount, el('figcaption', '实测黄经与七行星星历的偏差'), scale);
-  card.append(reading);
-  card.append(el('p', 'Agent 调取档案、提出假说。Prolog 检验哪些假说与证据冲突。形成预测后，由你启动模拟巡天。', 'demo-intro'));
-  if (configured && onStart && !busy) {
-    card.append(button('开始研究', onStart, 'primary-btn demo-start'));
-  } else if (!configured) {
-    const replay = el('a', '查看历史推演', 'demo-start');
-    replay.href = '/?case=neptune';
-    card.append(el('p', '实时推演需要在服务端配置模型密钥。', 'demo-service-note'), replay);
+  if (!configured) brief.append(el('p', '实时对话需要在服务端配置模型密钥。你也可以打开下方的历史推演。', 'ns-muted-note'));
+
+  const references = el('details', null, 'demo-references');
+  references.open = true;
+  references.append(el('summary', '案例回放'));
+  for (const [url, title] of [
+    ['/?case=neptune&state=N2', '海王星 · 仪器误差能解释轨道偏差吗？'],
+    ['/?case=pluto&state=S7', '冥王星 · 一圈尘埃能解释轨道摄动吗？'],
+  ]) {
+    const link = el('a', title);
+    link.href = url;
+    references.append(link);
   }
-  return card;
+  brief.append(references);
+  return brief;
 }
 
-export function renderNeptuneFinding(entry, numericalRun, concluded) {
-  const box = el('section', null, 'demo-finding');
+export function renderNeptuneTrace(entry, numericalRun, verified) {
+  const trace = el('ul', null, 'demo-tool-trace');
+  trace.setAttribute('aria-label', '本轮工具执行记录');
   const verification = entry.prologVerification;
   const pruned = (entry.prunedStates || []).filter(state => state.prolog?.ok && state.prolog.conflicts?.length);
-  const failed = numericalRun?.checks?.find(check => !check.passed);
-  let title;
-  let detail;
+  function row(tool, result) {
+    const line = el('li');
+    line.append(el('strong', tool), el('span', result));
+    trace.append(line);
+  }
+
   if (!verification?.ok) {
-    title = verification?.error ? '符号校验未完成' : '等待符号校验';
-    detail = verification?.error;
-  } else if (numericalRun && (!numericalRun.ok || failed)) {
-    title = '数值检验未通过';
-    detail = failed?.label || numericalRun.errors?.[0];
-  } else if (verification.conflicts?.length) {
-    title = '当前规则存在冲突';
-    const conflict = verification.conflicts[0];
-    detail = `${conflict.conflictType} · ${conflict.detail}`;
-  } else if (concluded) {
-    title = '模拟巡天命中预测天区';
-    detail = '模拟望远镜报告已提交，Prolog 从当前规则推出验证结论。';
-  } else if (pruned.length) {
-    title = `排除「${pruned[0].shortTitle || pruned[0].title}」`;
-    const hypothesis = entry.discovery.hypotheses?.find(item => item.label === pruned[0].shortTitle);
-    const cited = entry.context?.evidence?.find(item => item.summary && hypothesis?.evidence?.includes(item.id));
-    detail = cited?.summary || 'Prolog 在这一分支上推出冲突，后续推演将沿其他解释继续。';
+    row('Prolog', verification?.error || '尚未完成校验');
   } else {
-    const prediction = predictionParameters(verification);
-    if (prediction) {
-      title = `预测黄经 ${prediction.longitudeDeg}° ± ${prediction.toleranceDeg}°`;
-      detail = '这组坐标来自 Prolog 的预测查询，可用模拟望远镜检验。';
-    } else {
-      title = '当前规则未推出冲突';
-      detail = '候选解释仍可接受后续观测的检验。';
+    const query = Number.isInteger(verification.clauseCount) ? `载入 ${verification.clauseCount} 条子句` : '查询完成';
+    let result = '主线未推出冲突';
+    if (verification.conflicts?.length) result = `主线出现 ${verification.conflicts.length} 项冲突`;
+    else if (pruned.length) result = '排除' + pruned.map(branch => `「${branch.shortTitle || branch.title}」`).join('、');
+    else if (verified) result = '模拟观测支持先前预测';
+    else {
+      const prediction = predictionParameters(verification);
+      if (prediction) result = `预测黄经 ${prediction.longitudeDeg}° ± ${prediction.toleranceDeg}°`;
+    }
+    row('Prolog', query + ' · ' + result);
+  }
+
+  if (numericalRun) {
+    if (!numericalRun.ok) row('数值检验', numericalRun.errors?.[0] || '模型无法求值');
+    else {
+      const failed = numericalRun.checks?.filter(check => !check.passed) || [];
+      const count = numericalRun.checks?.length || 0;
+      row('数值检验', failed.length ? `${failed.length} 项未通过 · ${failed[0].label}`
+        : count ? `${count} 项通过` : '模型已求值，本轮未设置检验项');
     }
   }
-  box.append(el('h3', '检验结果'), el('strong', title));
-  if (detail) box.append(el('p', detail));
-
-  const titles = (entry.submittedEvidence || []).map(item => item.title).filter(Boolean);
-  if (titles.length) box.append(el('p', '本轮资料　' + titles.join('、'), 'demo-source-note'));
-  return box;
+  return trace;
 }

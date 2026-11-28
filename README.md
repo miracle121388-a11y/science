@@ -12,9 +12,9 @@
 
 - **跟踪一个被舍弃的假说。** 打开冥王星案例，默认选中 S7「弥散星际尘埃带」。在搜索树里沿高亮线回到 S6，看看这条假说从哪里分出。中间的 Agent 栏显示该状态的评估，右下知识网络同步显示它的已有知识、假说与目标现象。节点下的 Q 值来自原教学案例的搜索记录。[冥王星推演树](https://science.inspiralai.com/?case=pluto&state=S7)
 - **回看海王星发现史。** 完整案例保留参考项目的 12 个状态，从天王星 133″ 黄经偏差、替代假说检验，到定量预言和柏林观测。[海王星发现 · 完整案例](https://science.inspiralai.com/?case=neptune)
-- **演示一次神经符号发现。** 打开交互案例，点一次开始。Agent 从天王星的 133″ 偏差提出竞争假说，按需调取案例资料。Scryer Prolog 检验新规则，保留可回看的冲突分支。出现可执行的定量预言后，点击模拟望远镜动作，对照预测天区和模拟结果。需要用户补充资料或连续推演达到上限时，界面会暂停。[天王星轨道异常 · 交互体验](https://science.inspiralai.com/?case=neptune-lab)
+- **在对话中检验一个解释。** 打开海王星交互案例，直接发送示例问题，或在中间输入框改成自己的问题。Agent 按需读入档案，Scryer Prolog 检验候选假说。你可以在同一条对话里查阅证据、追问，或者在出现预报坐标后确认执行模拟观测。[天王星轨道异常 · 交互体验](https://science.inspiralai.com/?case=neptune-lab)
 
-[查看交互案例的首屏改版对照（左为原版，右为新版）](docs/images/neptune-demo-comparison.webp)
+[查看工作台首屏改版对照](docs/images/neptune-demo-comparison.webp) · [查看一次案例对话](docs/images/neptune-agent-session.webp)
 
 ## 本地运行
 
