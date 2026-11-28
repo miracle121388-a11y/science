@@ -25,6 +25,8 @@ import {
   renderDiscoveryEvidence,
   renderDiscoveryTurn,
   renderEvidenceChoices,
+  NEPTUNE_OBSERVATION_ARCHIVES,
+  simulateTelescopeObservation,
   seedDiscoveryState,
   verifyDiscoveryClauses,
 } from './live-discovery.js';
@@ -322,12 +324,21 @@ function render() {
   $('#composer').classList.toggle('live-discovery', live);
   $('#send').disabled = busy.has(active) || (live && !capabilities.configured);
   drawDiscoveryRequest(s);
+  $('#taskMenu').hidden = live;
+  $('#composer .composer-options').hidden = live;
   const evidenceChoices = $('#discoveryEvidence');
-  evidenceChoices.hidden = !live;
+  evidenceChoices.hidden = true;
   if (live) {
     const stagedIds = new Set((s.stagedEvidence || []).map((ev) => ev.id));
     const groundedIds = new Set(activeDiscoveryEvidence(s).map((ev) => ev.id));
-    renderEvidenceChoices(evidenceChoices, {
+    // Retain the manual tools in a collapsed, optional drawer.
+    const drawer = el('details', null, 'ns-manual-tools');
+    drawer.append(el('summary', '手动研究工具'));
+    const toolHost = el('div');
+    drawer.append(toolHost);
+    evidenceChoices.replaceChildren(drawer);
+    evidenceChoices.hidden = false;
+    renderEvidenceChoices(toolHost, {
       neptuneLab: s.reference === 'neptune-lab',
       disabled: busy.has(active),
       usePrompt: (suggestion) => fillDiscoveryPrompt(s, suggestion),
@@ -365,6 +376,7 @@ function render() {
     brief.append(
       renderDiscoveryBrief({
         hasTurns: messages.some((message) => message.discovery),
+        onStart: () => submitDiscovery(s, '请分析当前异常与已有知识，提出竞争假说，并自主选择最有价值的下一步检验。'),
         busy: busy.has(active),
         configured: capabilities.configured,
         forkedFrom: s.forkedFrom,
@@ -399,6 +411,9 @@ function render() {
         group.append(
           renderDiscoveryTurn(m, {
             canContinue: !busy.has(active) && s.selectedState === m.stateId,
+            neptuneLab: s.reference === 'neptune-lab',
+            groundedIds: activeDiscoveryEvidence(s).map(ev => ev.id),
+            executeAction: (action) => executeResearchAction(s, m.stateId, action),
             inspect: () => {
               selectDiscoveryState(s, m.stateId);
               showGraph();
@@ -723,6 +738,7 @@ function drawCasebook(s) {
     states,
     index: states.indexOf(selected),
     isReference: curated ? isExample : source.isReference === true,
+    hideScores: live,
     sourceUrl: source.sourceUrl,
     sourceTitle: isPluto ? '打开原始案例' : source.sourceTitle,
     sourceNote: source.scienceNote,
@@ -1160,6 +1176,28 @@ function activeDiscoveryEvidence(session) {
   }
   return [...out.values()];
 }
+function executeResearchAction(session, stateId, action) {
+  if (busy.has(session.id) || session.selectedState !== stateId || !capabilities.configured) return;
+  let evidence;
+  if (action.action === 'request_evidence') {
+    if (session.reference !== 'neptune-lab') return;
+    evidence = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.id === action.evidenceId);
+    if (!evidence || activeDiscoveryEvidence(session).some(item => item.id === evidence.id)) return;
+  } else if (action.action === 'request_experiment') {
+    if (session.reference !== 'neptune-lab') return;
+    const report = simulateTelescopeObservation(action.parameters);
+    if (!report.ok) return notify(report.error);
+    evidence = {...report.observationItem, source: '虚拟望远镜教学模拟'};
+  } else if (action.action !== 'continue') return;
+  if (evidence) {
+    session.stagedEvidence = [...(session.stagedEvidence || []).filter(x => x.id !== evidence.id), evidence];
+  }
+  session.discoverySuggestion = action;
+  submitDiscovery(session, action.action === 'request_experiment'
+    ? '请根据刚刚提交的虚拟望远镜模拟报告，独立核对已保存的定量预言和容差，不要把模拟当作真实新观测。'
+    : action.prompt || action.label);
+}
+
 function submitDiscovery(session, text) {
   if (busy.has(session.id)) return;
   if (!capabilities.configured) return notify('模型服务尚未配置。');
@@ -1198,6 +1236,12 @@ function submitDiscovery(session, text) {
     submittedItems: staged,
     context: {
       phenomenon: session.phenomenon || phenomenon,
+      neptuneLab: session.reference === 'neptune-lab',
+      priorVerification: parent?.prolog,
+      numericalFeedback: previous?.discovery?.numericalModel ? (() => {
+        const result = evaluate(previous.discovery.numericalModel, previous.numericalOverrides || {});
+        return {ok: result.ok, errors: result.errors, checks: result.checks};
+      })() : undefined,
       request,
       previous: previous?.discovery,
       stateId: parent?.id,
