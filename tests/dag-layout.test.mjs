@@ -7,6 +7,7 @@ import {
   resolveLabelPlacement,
   computeZoneEnvelopes,
   computeFitTransform,
+  clampCamera,
   computeLineage,
   shouldHideLabels,
   projectStageHeaders,
@@ -276,6 +277,45 @@ test('projectStageHeaders aligns fixed top rail tabs with live screen bands with
   assert.equal(zoomed[1].left, 0);
   assert.equal(zoomed[2].visible, true);
   assert.ok(zoomed[1].left + zoomed[1].width < zoomed[2].left);
+});
+
+test('clampCamera prevents panning past leftmost, rightmost, topmost, and bottommost graph edges', () => {
+  const envs = [
+    {lane: 0, count: 10, x: 40, width: 320, y: 50, height: 220},
+    {lane: 2, count: 4, x: 400, width: 200, y: 50, height: 220},
+  ];
+  const vw = 700;
+  const vh = 360;
+
+  // At 100% fit scale: extreme pan attempts stay strictly inside viewport margins
+  const fit = computeFitTransform(envs, vw, vh);
+  const clampedRightPull = clampCamera({scale: fit.scale, tx: 5000, ty: 5000}, envs, vw, vh);
+  const clampedLeftPull = clampCamera({scale: fit.scale, tx: -5000, ty: -5000}, envs, vw, vh);
+  assert.ok(40 * fit.scale + clampedRightPull.tx >= 17.9, 'left edge never crosses past padLeft');
+  assert.ok(600 * fit.scale + clampedRightPull.tx <= vw - 17.9, 'right edge stays inside viewport on right pull');
+  assert.ok(40 * fit.scale + clampedLeftPull.tx >= 17.9, 'left edge stays inside viewport on left pull');
+  assert.ok(600 * fit.scale + clampedLeftPull.tx <= vw - 17.9, 'right edge never crosses past padRight');
+
+  // Zoomed in (2x): panning far right stops at leftmost edge (padLeft=18), far left stops at rightmost edge (vw-18)
+  const scale = 2.0;
+  const farLeftView = clampCamera({scale, tx: 2000, ty: 2000}, envs, vw, vh);
+  assert.equal(40 * scale + farLeftView.tx, 18, 'panning right stops exactly at leftmost content edge');
+  assert.equal(50 * scale + farLeftView.ty, 42, 'panning down stops exactly at topmost content edge');
+
+  const farRightView = clampCamera({scale, tx: -5000, ty: -5000}, envs, vw, vh);
+  assert.equal(600 * scale + farRightView.tx, vw - 18, 'panning left stops exactly at rightmost content edge');
+  assert.equal(270 * scale + farRightView.ty, vh - 40, 'panning up stops exactly at bottommost content edge');
+
+  // Interior pan within valid range is preserved verbatim
+  const midTx = (farLeftView.tx + farRightView.tx) / 2;
+  const midTy = (farLeftView.ty + farRightView.ty) / 2;
+  const interior = clampCamera({scale, tx: midTx, ty: midTy}, envs, vw, vh);
+  assert.equal(interior.tx, Number(midTx.toFixed(1)));
+  assert.equal(interior.ty, Number(midTy.toFixed(1)));
+
+  // Empty envelopes return camera unchanged
+  const empty = clampCamera({scale: 1.5, tx: 12, ty: -8}, [null, null, null], vw, vh);
+  assert.deepEqual(empty, {scale: 1.5, tx: 12, ty: -8});
 });
 
 test('public/dag-view.js stays compatible with case-archive offlineView bundling', async () => {

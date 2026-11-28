@@ -29,6 +29,18 @@
       <div class="header-end">
           <button
             type="button"
+            id="toggleKnowledge"
+            class="panel-toggle-btn"
+            aria-label="隐藏右侧知识栏"
+            aria-controls="knowledgePane"
+            aria-expanded="true"
+            aria-pressed="true"
+            title="隐藏右侧知识栏"
+          >
+            <i data-icon="panelRight"></i><span>知识栏</span>
+          </button>
+          <button
+            type="button"
             data-toggle="rail"
             aria-label="打开项目选择"
             aria-controls="rail"
@@ -80,11 +92,9 @@
       <main class="studio">
         <section class="agent-pane" aria-label="研究 Agent">
           <div class="project-bar">
-            <div>
-              <div class="crumb">
-                <span>研究 Agent</span><b>/</b><span id="sessionTitle">新建研究</span>
-              </div>
+            <div class="project-heading">
               <h1 id="projectTitle">搭建研究</h1>
+              <span id="sessionTitle" class="project-state-tag">新建研究</span>
             </div>
             <div class="project-actions">
               <button type="button" id="forkStateBtn" class="fork-state-btn" hidden></button>
@@ -96,10 +106,12 @@
           </div>
           <div class="agent-stream">
             <section id="homeIntro" aria-labelledby="homeTitle">
-              <h1 id="homeTitle">你想研究什么？</h1>
-              <p>
-                <span class="intro-phrase">描述一个现象或疑问，</span
-                ><span class="intro-phrase">象理会带你建立模型、检验假说。</span>
+              <h1 id="homeTitle">
+                <span class="title-clause">你提出科学问题，</span
+                ><span class="title-clause">象理完成建模与证伪。</span>
+              </h1>
+              <p class="home-sub">
+                将科学问题转化为可检验的假设、数值模型与知识网络。
               </p>
             </section>
             <section id="buildHost" aria-label="搭建研究"></section>
@@ -110,10 +122,6 @@
             </section>
           </div>
           <section class="compose-zone">
-            <div class="compose-heading">
-              <span><i data-icon="wand"></i>研究助手</span
-              ><button id="taskMenu">研究工具 <i data-icon="chevron"></i></button>
-            </div>
             <form
               id="composer"
               data-mode="act"
@@ -128,11 +136,14 @@
                 aria-label="研究问题"
                 placeholder="例如：摆长变化时，单摆的周期如何改变？"
               ></textarea>
-              <section id="discoveryEvidence" aria-label="推演快捷操作" hidden></section>
+              <section id="discoveryEvidence" aria-label="实验与推演工具" hidden></section>
               <div id="startFiles" aria-live="polite"></div>
               <div class="composer-tools">
                 <button type="button" id="attachStart" aria-label="添加研究资料">
                   <i data-icon="clip"></i>添加资料
+                </button>
+                <button type="button" id="taskMenu" class="composer-tool-btn">
+                  <i data-icon="wand"></i>研究工具
                 </button>
                 <details class="composer-options">
                   <summary><i data-icon="sliders"></i>推理设置</summary>
@@ -198,8 +209,46 @@
               </div>
             </form>
           </section>
+          <section id="homeShowcase" aria-label="示范场景">
+            <div class="showcase-head">
+              <h2>示范场景</h2>
+              <span>点选即可体验</span>
+            </div>
+            <div class="showcase-grid">
+              <button type="button" class="showcase-card" data-showcase="neptune-lab">
+                <span class="showcase-kicker">交互发现</span>
+                <strong>海王星发现 · 天王星 133″ 轨道异常</strong>
+                <span class="showcase-desc">调取历史观测档案与望远镜模拟实测，检验不同假说并演化知识网络。</span>
+              </button>
+              <button type="button" class="showcase-card" data-showcase="pendulum">
+                <span class="showcase-kicker">物理仿真</span>
+                <strong>小角单摆周期与机械能守恒</strong>
+                <span class="showcase-desc">实时计算摆角与角速度，拖动摆长滑块并核验能量守恒与解析解。</span>
+              </button>
+              <button type="button" class="showcase-card" data-showcase="rc">
+                <span class="showcase-kicker">电路计算</span>
+                <strong>RC 电路放电曲线与焦耳热</strong>
+                <span class="showcase-desc">求解电容指数衰减与耗散功率，逐点核验储能与焦耳热守恒。</span>
+              </button>
+              <button type="button" class="showcase-card" data-showcase="paper-check">
+                <span class="showcase-kicker">论文核验</span>
+                <strong>核验论文方程量纲与推导</strong>
+                <span class="showcase-desc">导入论文或粘贴方程，抽离核心假设、建立复核模型并定位偏差。</span>
+              </button>
+            </div>
+          </section>
         </section>
-        <aside class="knowledge-pane" aria-label="研究知识">
+        <div
+          id="studioSplit"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整研究区与知识栏宽度"
+          aria-valuemin="28"
+          aria-valuemax="68"
+          aria-valuenow="55"
+          tabindex="0"
+        ></div>
+        <aside id="knowledgePane" class="knowledge-pane" aria-label="研究知识">
           <section class="knowledge-top" aria-label="符号知识与搜索树">
             <div id="caseSummary"></div>
             <div id="caseEmpty">

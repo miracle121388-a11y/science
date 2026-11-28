@@ -210,6 +210,7 @@ export async function api(request, env, ctx) {
           body: JSON.stringify(fallbackBody),
         });
       }
+      const rawBody = await upstream.text();
       if (!upstream.ok) {
         const code = upstream.status;
         throw Error(
@@ -223,8 +224,13 @@ export async function api(request, env, ctx) {
             }[code] || '请稍后重试或检查模型与附件格式。'),
         );
       }
-      const result = await upstream.json();
-      const raw = result.choices?.[0]?.message?.content;
+      let result;
+      try {
+        result = JSON.parse(rawBody);
+      } catch {
+        throw Error('模型服务返回了异常响应，请稍后重试。');
+      }
+      const raw = result?.choices?.[0]?.message?.content;
       if (!raw || result.choices[0].finish_reason === 'length')
         throw Error('模型响应未完成，请缩短问题或拆分资料后重试。');
       return raw;

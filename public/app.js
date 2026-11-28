@@ -28,7 +28,7 @@ import {
   seedDiscoveryState,
   verifyDiscoveryClauses,
 } from './live-discovery.js';
-import {atlas, fresh, takeContext, graphEditor, focusGraphNode} from './atlas.js';
+import {atlas, fresh, takeContext, graphEditor, focusGraphNode, ensureKnowledgeOpen} from './atlas.js';
 import {job, library, cloudUI} from './workspace.js';
 import {loadSessions, saveSession} from './db.js';
 import {el, button, dialog, notify, download} from './ui.js';
@@ -42,7 +42,22 @@ const $ = (s) => document.querySelector(s),
 let active = null;
 let capabilities = {};
 const outlines = new Map();
+const labUiStates = new WeakMap();
 let bookView, bookKey, bookSession, bookMemory;
+function getLabUiState(s) {
+  if (!s) return null;
+  if (!labUiStates.has(s)) {
+    labUiStates.set(s, {
+      tab: 'archives',
+      selectedArchiveId: 'obs_three_observatories',
+      longitude: '326',
+      tolerance: '1.0',
+      useStarChart: true,
+      lastResult: null,
+    });
+  }
+  return labUiStates.get(s);
+}
 const referenceLoaders = new Map([
   ['pluto', async () => (await import('./pluto-case.js')).plutoCase],
   ['uranus', async () => (await import('./uranus-case.js')).uranusCase],
@@ -300,7 +315,7 @@ function render() {
   if (forkBtn) {
     forkBtn.hidden = !canForkCase;
     if (canForkCase) {
-      forkBtn.textContent = `从当前状态 (${currentSt.id}) 进入交互式推演`;
+      forkBtn.textContent = `从 ${currentSt.id} 进入交互推演`;
       forkBtn.onclick = () => forkStateToWorkbench(s, currentSt);
     }
   }
@@ -309,12 +324,19 @@ function render() {
   drawDiscoveryRequest(s);
   const evidenceChoices = $('#discoveryEvidence');
   evidenceChoices.hidden = !live;
-  if (live)
+  if (live) {
+    const stagedIds = new Set((s.stagedEvidence || []).map((ev) => ev.id));
+    const groundedIds = new Set(activeDiscoveryEvidence(s).map((ev) => ev.id));
     renderEvidenceChoices(evidenceChoices, {
       neptuneLab: s.reference === 'neptune-lab',
       disabled: busy.has(active),
       usePrompt: (suggestion) => fillDiscoveryPrompt(s, suggestion),
+      onStageObservation: (item, suggestedPrompt) => stageDiscoveryObservation(s, item, suggestedPrompt),
+      stagedIds,
+      groundedIds,
+      labState: getLabUiState(s),
     });
+  }
   $('#sessions').replaceChildren();
   const publicProjects = new Set();
   for (const link of document.querySelectorAll('[data-reference]')) {
@@ -358,17 +380,14 @@ function render() {
     const group = el('div', null, 'turn ' + m.role);
     if (m.entryId) group.id = 'turn-' + m.entryId;
     if (m.role === 'user') {
-      if (m.discoveryKind) {
-        const label = m.discoveryEvidence || m.discoveryKind === 'evidence' ? '实验资料接地' : '推演指令输入';
-        group.append(el('div', label, 'byline'));
-      }
       group.append(el('p', m.content, 'question'));
       if (m.discoveryEvidence) group.append(renderDiscoveryEvidence(m.discoveryEvidence));
+      for (const ev of m.discoveryEvidences || []) group.append(renderDiscoveryEvidence(ev));
     } else {
       group.append(
         el(
           'div',
-          (m.provider === '本地计算' ? '计算内核' : '象理 · 神经符号 Agent') + '  ·  ' + (m.provider || 'DeepSeek'),
+          m.provider === '本地计算' ? '象理 · 本地计算' : '象理',
           'byline',
         ),
       );
@@ -502,7 +521,27 @@ function render() {
     root.append(task);
   }
   filePanel(s);
+  const stagedChips = live
+    ? (s?.stagedEvidence || []).map((ev) => {
+        const chip = el('span', null, 'staged-evidence-chip');
+        chip.append(
+          el('span', `观测 · ${ev.title}`),
+          button(
+            '×',
+            () => {
+              s.stagedEvidence = (s.stagedEvidence || []).filter((x) => x.id !== ev.id);
+              persist(s);
+              render();
+            },
+            'staged-chip-remove',
+            `移除 ${ev.title}`,
+          ),
+        );
+        return chip;
+      })
+    : [];
   $('#startFiles').replaceChildren(
+    ...stagedChips,
     ...(s?.files || []).map((f) => button(f.name, () => preview(s, f), 'mini')),
   );
   atlas(s, persist, stateOf(s), showSymbolNode);
@@ -519,6 +558,7 @@ function showSymbolNode(node, inspect) {
   if (node) $('#caseSummary').scrollIntoView({block: 'nearest'});
 }
 function openCasebookTab(panel) {
+  ensureKnowledgeOpen();
   bookMemory ||= {};
   bookMemory.panel = panel;
   bookKey = null;
@@ -548,6 +588,7 @@ async function forkStateToWorkbench(sourceSession, targetState) {
   notify(`已从状态 ${targetState.id} 创建交互式推演项目`);
 }
 function showGraph() {
+  ensureKnowledgeOpen();
   $('#graphSpace').scrollIntoView({block: 'nearest'});
 }
 function scrollToAgentStart() {
@@ -640,24 +681,6 @@ function drawCasebook(s) {
   };
   const live = isDiscovery(s);
   replayHost.hidden = live;
-  if (!live && !s.build && (s.reference === 'neptune' || s.reference === 'pluto' || s.reference === 'uranus')) {
-    const forkBanner = el('div', null, 'case-fork-banner');
-    const info = el('div', null, 'case-fork-info');
-    info.append(
-      el('strong', `当前选中状态：${selected.id} · ${selected.title}`),
-      el(
-        'span',
-        `已继承 ${selected.predicates?.length || 0} 条 Prolog 子句 · ${selected.graph?.nodes?.length || 0} 个图谱节点`,
-      ),
-    );
-    const cta = button(
-      `从当前状态 (${selected.id}) 进入交互式推演`,
-      () => forkStateToWorkbench(s, selected),
-      'fork-banner-btn',
-    );
-    forkBanner.append(info, cta);
-    replayHost.append(forkBanner);
-  }
   const assessmentHost = live ? replayHost : renderCaseReplay(replayHost, {
     states,
     selected,
@@ -1009,7 +1032,11 @@ async function run(s, opts, retry) {
         if (obs?.id && !mergedEvidence.some((x) => x.id === obs.id)) mergedEvidence.push(obs);
       }
       entry.context = {...opts.context, evidence: mergedEvidence};
-      entry.submittedEvidence = opts.submittedItem ? [opts.submittedItem] : [];
+      entry.submittedEvidence = opts.submittedItems?.length
+        ? opts.submittedItems
+        : opts.submittedItem
+          ? [opts.submittedItem]
+          : [];
       const parentState = allStates(s).find((st) => st.id === opts.parentId) || stateOf(s);
       const evolved = await evolveDiscoveryTurn({
         session: s,
@@ -1067,17 +1094,36 @@ async function run(s, opts, retry) {
     } else render();
   }
 }
+function syncPromptHeight() {
+  const elPrompt = $('#prompt');
+  if (!elPrompt || document.body.dataset.screen === 'start') return;
+  elPrompt.style.height = 'auto';
+  elPrompt.style.height = `${Math.min(108, Math.max(46, elPrompt.scrollHeight))}px`;
+}
 function fillDiscoveryPrompt(session, suggestion) {
   session.discoverySuggestion = suggestion;
   session.draft = suggestion.prompt || '';
   $('#prompt').value = session.draft;
+  syncPromptHeight();
   drawDiscoveryRequest(session);
   $('#prompt').focus();
 }
-function drawDiscoveryRequest(session) {
+function stageDiscoveryObservation(session, item, suggestedPrompt) {
+  if (!session || !item?.id) return;
+  session.stagedEvidence = [...(session.stagedEvidence || []).filter((x) => x.id !== item.id), item];
+  if (suggestedPrompt) {
+    session.discoverySuggestion = {label: item.title, prompt: suggestedPrompt};
+    session.draft = suggestedPrompt;
+    $('#prompt').value = suggestedPrompt;
+  }
+  persist(session);
+  render();
+  syncPromptHeight();
+  $('#prompt').focus();
+}
+function drawDiscoveryRequest() {
   const hint = $('#discoveryRequest');
-  const suggestion = isDiscovery(session) && session.discoverySuggestion;
-  hint.textContent = suggestion ? `当前推演目标：${suggestion.label}` : '';
+  if (hint) hint.textContent = '';
 }
 function selectDiscoveryState(session, id) {
   session.selectedState = id;
@@ -1120,8 +1166,11 @@ function submitDiscovery(session, text) {
   const parent = stateOf(session);
   const previous = discoveryEntry(session);
   const priorEvidence = activeDiscoveryEvidence(session).filter((ev) => ev.kind !== 'attachment');
+  const staged = [...(session.stagedEvidence || [])];
+  const mergedPrior = new Map(priorEvidence.map((ev) => [ev.id, ev]));
+  for (const item of staged) mergedPrior.set(item.id, item);
   const evidence = [
-    ...priorEvidence,
+    ...mergedPrior.values(),
     ...session.files
       .filter((file) => file.text)
       .map((file) => ({
@@ -1133,17 +1182,20 @@ function submitDiscovery(session, text) {
   ];
   const request = session.discoverySuggestion?.label;
   delete session.discoverySuggestion;
+  session.stagedEvidence = [];
   session.draft = '';
   $('#prompt').value = '';
   session.messages.push({
     role: 'user',
     content: text,
-    discoveryKind: 'input',
+    discoveryKind: staged.length ? 'evidence' : 'input',
+    ...(staged.length ? {discoveryEvidences: staged} : {}),
   });
   run(session, {
     phase: 'discovery',
     prompt: text,
     parentId: parent?.id || null,
+    submittedItems: staged,
     context: {
       phenomenon: session.phenomenon || phenomenon,
       request,
@@ -1212,6 +1264,7 @@ $('#prompt').onkeydown = (e) => {
 };
 $('#prompt').oninput = () => {
   if (here()) here().draft = $('#prompt').value;
+  syncPromptHeight();
 };
 $('#newSession').onclick = () => {
   select(null);
@@ -1254,9 +1307,11 @@ async function openWalkthrough(id, initialState, restart = false) {
     if (restart) {
       s.states = [];
       s.messages = [];
+      s.stagedEvidence = [];
       s.draft = '';
       delete s.selectedState;
       delete s.discoverySuggestion;
+      labUiStates.delete(s);
     }
     const needsSeed =
       !s.states?.length ||
@@ -1285,6 +1340,24 @@ for (const link of document.querySelectorAll('[data-reference]')) {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     openWalkthrough(link.dataset.reference);
+  });
+}
+for (const card of document.querySelectorAll('[data-showcase]')) {
+  card.addEventListener('click', () => {
+    const kind = card.dataset.showcase;
+    if (kind === 'neptune-lab') {
+      openWalkthrough('neptune-lab');
+    } else if (kind === 'pendulum') {
+      localExample(examples[0]);
+    } else if (kind === 'rc') {
+      localExample(examples[1]);
+    } else if (kind === 'paper-check') {
+      const promptText =
+        '请核验我上传的论文或公式中的核心推导：列出关键变量、物理量纲与隐含假设，构建可运行的数值复核模型并定位可能偏差。';
+      $('#prompt').value = promptText;
+      if (here()) here().draft = promptText;
+      $('#prompt').focus();
+    }
   });
 }
 $('#attachStart').onclick = () => $('#fileInput').click();
@@ -1426,7 +1499,14 @@ async function searchDialog() {
             button('导入论文全文', async () => {
               try {
                 const r = await fetch('/api/paper?id=' + encodeURIComponent(p.id));
-                if (!r.ok) throw Error((await r.json()).error);
+                if (!r.ok) {
+                  let errMsg = `论文下载失败（HTTP ${r.status}）`;
+                  try {
+                    const body = await r.json();
+                    if (body?.error) errMsg = body.error;
+                  } catch {}
+                  throw Error(errMsg);
+                }
                 await addFiles([
                   new File([await r.blob()], p.id.replace('/', '_') + '.pdf', {
                     type: 'application/pdf',
