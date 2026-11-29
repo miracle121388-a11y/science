@@ -156,3 +156,34 @@ test('malformed model output retries once inside the same request and preserves 
   assert.equal(requests.length, 2);
   assert.ok(requests[1].messages.some((m) => m.content.includes(question)));
 });
+
+test('the Neptune agent gets searchable tool descriptions and executable facts only after retrieval', async t => {
+  const {NEPTUNE_OBSERVATION_ARCHIVES} = await import('../public/neptune-grounding.js');
+  const forecast = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.kind === 'case-prediction');
+  const inputs = [];
+  const output = {title: '复核预报', summary: '检索相关天区预报。', hypotheses: [candidate],
+    groundedFacts: [{id: 'speculation', predicate: 'unsourced_mass(1).'}],
+    next: [{kind: 'observation', action: 'request_evidence', evidenceId: forecast.id, label: '查预报', prompt: '调取预报'}]};
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const {messages} = JSON.parse(options.body);
+    inputs.push(JSON.parse(messages.at(-1).content).discovery);
+    assert.ok(messages.some(m => m.role === 'system' && m.content.includes('parameters:[{id,label,value,min,max,unit}]')));
+    return Response.json({choices: [{message: {content: JSON.stringify(output)}}]});
+  });
+  for (const evidence of [[], [{...forecast, text: '一个与档案同名的便笺'}], [forecast]]) {
+    const res = await api(new Request('https://example.test/api/research', {method: 'POST',
+      body: JSON.stringify({phase: 'discovery', prompt: '比较原因并检验预报', context: {neptuneLab: true, evidence}})}),
+    {DEEPSEEK_API_KEY: 'test-only'});
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).discovery.groundedFacts, []);
+  }
+  for (const input of inputs.slice(0, 2)) {
+    const entry = input.availableEvidence.find(item => item.id === forecast.id);
+    assert.ok(entry.topics.includes('巡天窗口'));
+    assert.deepEqual(input.toolClauses, []);
+    assert.doesNotMatch(JSON.stringify(input), /326|2\.5|retrograde/);
+  }
+  assert.equal(inputs[2].availableEvidence.some(item => item.id === forecast.id), false);
+  assert.ok(inputs[2].toolClauses.some(item => item.sourceEvidenceId === forecast.id && item.code.includes('326')));
+  assert.doesNotMatch(JSON.stringify(inputs[2]), /326\.87|retrograde/);
+});

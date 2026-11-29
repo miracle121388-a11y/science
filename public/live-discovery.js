@@ -1,11 +1,12 @@
 import {button, el, nf} from './ui.js';
-import {renderNeptuneBrief, renderNeptuneTrace} from './neptune-demo.js';
+import {neptuneTurnFinding, renderNeptuneBrief, renderNeptuneTrace} from './neptune-demo.js';
 import {evaluate} from './engine.js';
 import {hasVerifiedDiscovery, resolveResearchAction} from './research-actions.js';
 import {appendState} from './discovery.js';
 import {
   NEPTUNE_LAB_SEED,
   NEPTUNE_OBSERVATION_ARCHIVES,
+  neptuneToolClauses,
   simulateTelescopeObservation,
 } from './neptune-grounding.js';
 
@@ -211,6 +212,7 @@ function normalizePredicates(rawClauses, nodes) {
       linkedNodeIds: validIds,
       label: String(rawObj.label || rawObj.summaryZh || id),
       kind: normalizeClauseKind(rawObj.kind, code),
+      ...(typeof rawObj.sourceEvidenceId === 'string' ? {sourceEvidenceId: rawObj.sourceEvidenceId} : {}),
       code: code.endsWith('.') ? code : code + '.',
       changed: Boolean(rawObj.changed || (rawObj.diff && rawObj.diff !== 'base')),
     });
@@ -742,7 +744,8 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   const priorNodeIds = new Set((parentState.graph?.nodes || []).map((n) => n.id));
   const priorClauseMap = new Map((parentState.predicates || []).map((p) => [p.id, p]));
 
-  const nodes = (parentState.graph?.nodes || []).map((n) => ({
+  const retired = new Set(options.retiredHypotheses || []);
+  const nodes = (parentState.graph?.nodes || []).filter(n => !retired.has(n.id)).map((n) => ({
     ...structuredClone(n),
     isNew: false,
     groundedNew: false,
@@ -776,6 +779,10 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   const clauseMap = new Map(
     (parentState.predicates || []).map((p) => [p.id, {...structuredClone(p), changed: false}]),
   );
+  for (const id of retired) {
+    clauseMap.delete('nc_' + id);
+    clauseMap.delete('conflict_' + id);
+  }
   const clauseDiff = {added: [], modified: []};
   const focusIds = [];
 
@@ -816,7 +823,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
     return created;
   }
 
-  function upsertClause({id, code, kind, label, linkedNodeIds, isConflict = false}) {
+  function upsertClause({id, code, kind, label, linkedNodeIds, sourceEvidenceId, isConflict = false}) {
     const cleanCode = sanitizeClauseCode(code, isConflict ? 'integrity_conflict' : 'grounded_fact', label);
     const cid = cleanId(id, 'nc', `${label}_${cleanCode}`);
     const prev = priorClauseMap.get(cid) || clauseMap.get(cid);
@@ -828,6 +835,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
       kind: normalizeClauseKind(kind, cleanCode),
       label: String(label || cid),
       linkedNodeIds: (linkedNodeIds || []).filter((nid) => nodeIds.has(nid)),
+      ...(sourceEvidenceId ? {sourceEvidenceId} : {}),
       changed: isAdded || isModified,
     };
     clauseMap.set(cid, entry);
@@ -873,6 +881,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   // 2. Ground LLM-extracted groundedFacts into Lane 0
   for (const [idx, gf] of (turn.groundedFacts || []).entries()) {
     if (!gf?.predicate && !gf?.label) continue;
+    if (options.neptuneLab && String(gf.id).startsWith('tool_')) continue;
     const spec = gf.nodeSpec || {};
     const gfNodeId = cleanId(spec.id || gf.id, 'fact_ground', spec.label || gf.label || gf.predicate || idx);
     const wasInParent = priorNodeIds.has(gfNodeId);
@@ -993,6 +1002,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   if (!options.prunedMode) {
     for (const [idx, patch] of (turn.rulePatches || []).entries()) {
       if (!patch?.prologRule) continue;
+      if (options.neptuneLab && String(patch.id).startsWith('tool_')) continue;
       let anchorId = focusIds[0] || target.id;
       if (patch.nodeSpec?.id) {
         const specNode = upsertNode({
@@ -1003,7 +1013,8 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
         anchorId = specNode.id;
       }
       const replacement = patch.action === 'modify' ? priorClauseMap.get(patch.id) : null;
-      if (patch.action === 'modify' && !replacement) continue;
+      const repairsRejected = parentState.prolog?.rejectedClauses?.some(item => item.id === patch.id);
+      if (patch.action === 'modify' && !replacement && !repairsRejected) continue;
       upsertClause({
         id: patch.id || `patch_${idx + 1}_${hashId(patch.prologRule)}`,
         code: patch.prologRule,
@@ -1014,8 +1025,14 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
     }
   }
 
+  // Canonical archive and telescope records take precedence over model-written IDs.
+  for (const clause of options.toolClauses || []) {
+    const nodeId = evidenceNodeLookup.get(clause.sourceEvidenceId);
+    upsertClause({...clause, linkedNodeIds: [nodeId || target.id]});
+  }
+
   // 5. Add numerical perturbation node in Lane 1 when numericalModel is present
-  if (!options.prunedMode && turn.numericalModel) {
+  if (!options.prunedMode && !options.numericalFailure && turn.numericalModel) {
     const simNode = upsertNode({
       id: 'numerical_model',
       label: turn.numericalModel.title || '数值模型',
@@ -1060,7 +1077,8 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   const checked = prologVerification?.ok === true;
   const checkFailed = prologVerification?.ok === false;
   const verified = hasVerifiedDiscovery(prologVerification, {...options, evidence});
-  const hasPrediction = checked && prolog.predictions?.length > 0;
+  const hasPrediction = (checked && prolog.predictions?.length > 0) ||
+    (prolog.toolVerification?.ok && prolog.toolVerification.predictions?.length > 0);
   const hasSupport =
     prolog.explanations?.length > 0 ||
     hypothesesToInclude.some((h) => h.status === 'supported');
@@ -1070,9 +1088,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
   const parentQ = Number.isFinite(parentState.q) ? parentState.q : 0.35;
   let q = Math.min(0.66, Math.max(parentQ + 0.14, 0.5));
 
-  if (checkFailed) {
-    status = '符号校验失败 · 待修复';
-  } else if (checked && prolog.conflicts?.length > 0) {
+  if (options.prunedMode && checked && prolog.conflicts?.length > 0) {
     sourceStatus = 'pruned';
     status = '已证伪剪枝';
     q = options.prunedQ ?? 0.12;
@@ -1086,6 +1102,10 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
     sourceStatus = 'partial';
     status = '定量预言待测';
     q = Math.min(0.92, Math.max(parentQ + 0.14, 0.88));
+  } else if (checkFailed) {
+    status = '符号校验失败 · 待修复';
+  } else if (checked && prolog.conflicts?.length > 0) {
+    status = '主线规则有冲突 · 待修正';
   } else if (hasSupport) {
     sourceStatus = 'partial';
     status = '假说获支持';
@@ -1094,12 +1114,26 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
 
   const changedCount = predicates.filter((p) => p.changed).length;
   const addedNodes = nodes.filter((n) => !priorNodeIds.has(n.id)).length;
+  let title = turn.title;
+  let assessment = turn.summary;
+  if (options.neptuneLab && prologVerification && (checkFailed || options.numericalFailure)) {
+    if (verified) {
+      title = '模拟巡天命中预测天区';
+      assessment = '模拟观测支持已记录的位置预报。';
+    } else if (prolog.toolVerification?.ok && prolog.toolVerification.predictions?.length) {
+      title = '巡天预报待模拟观测';
+      assessment = '档案预报已通过符号校验，等待检验天区。';
+    } else {
+      title = checkFailed ? '符号规则待修复' : '数值模型待修复';
+      assessment = checkFailed ? '本轮规则校验失败，已保留原有规则和观测记录。' : '本轮数值模型未通过校验。';
+    }
+  }
 
   return {
-    title: options.titleOverride || turn.title,
-    shortTitle: options.shortTitleOverride || turn.title,
-    assessment: options.assessmentOverride || turn.summary,
-    diagnosis: options.diagnosisOverride || turn.summary,
+    title: options.titleOverride || title,
+    shortTitle: options.shortTitleOverride || title,
+    assessment: options.assessmentOverride || assessment,
+    diagnosis: options.diagnosisOverride || assessment,
     status,
     sourceStatus,
     q: Number(q.toFixed(2)),
@@ -1108,7 +1142,7 @@ export function discoverySnapshot(turn, evidence = [], parentState = null, prolo
     prolog,
     clauseDiff,
     graph: {
-      title: options.titleOverride || turn.title,
+      title: options.titleOverride || title,
       status,
       nodes,
       edges,
@@ -1132,28 +1166,46 @@ export async function evolveDiscoveryTurn({
     neptuneLab: session.reference === 'neptune-lab',
     numericalFailure: Boolean(turn.numericalError || (run && (!run.ok || run.checks.some(check => !check.passed)))),
   };
-  const baseGrounded = discoverySnapshot(
-    {...turn, hypotheses: [], rulePatches: [], numericalModel: null},
-    evidence,
-    baseParent,
-  );
+  const toolClauses = verificationContext.neptuneLab ? neptuneToolClauses(evidence) : [];
+  const toolVerification = toolClauses.some(clause => clause.id === 'tool_forecast_window')
+    ? await verifyDiscoveryClauses(toolClauses, verifyFn) : undefined;
+  const options = {...verificationContext, toolClauses};
+  const snapshot = (contents, proof = null, overrides = {}) =>
+    discoverySnapshot(contents, evidence, baseParent, proof, {...options, ...overrides});
+  const grounded = snapshot({...turn, hypotheses: [], rulePatches: [], numericalModel: null});
+  const baseline = await verifyDiscoveryClauses(grounded.predicates, verifyFn);
+  function addedConflicts(proof, before) {
+    if (!proof.ok || !before.ok) return [];
+    return (proof.conflicts || []).filter(conflict => !(before.conflicts || []).some(old =>
+      old.conflictType === conflict.conflictType && old.detail === conflict.detail));
+  }
+
+  const allStates = [...referenceStates, ...(session.states || [])];
+  const ancestorIds = new Set();
+  for (let state = baseParent; state && !ancestorIds.has(state.id); state = allStates.find(s => s.id === state.parent)) {
+    ancestorIds.add(state.id);
+  }
+  function archivedProof(title, codes, conflicts) {
+    return allStates.some(state => ancestorIds.has(state.parent) && state.sourceStatus === 'pruned' &&
+      state.shortTitle === title && codes.every(code => state.predicates?.some(p => p.code === code)) &&
+      conflicts.every(c => state.prolog?.conflicts?.some(old => old.conflictType === c.conflictType && old.detail === c.detail)));
+  }
 
   const falsified = [];
   const surviving = [];
 
   for (const hyp of turn.hypotheses || []) {
-    const testSnap = discoverySnapshot(
+    const testSnap = snapshot(
       {...turn, hypotheses: [hyp], rulePatches: [], numericalModel: null},
-      evidence,
-      baseParent,
       null,
       {prunedMode: hyp.status === 'falsified', includeConflictCheck: true},
     );
     const verif = await verifyDiscoveryClauses(testSnap.predicates, verifyFn);
     hyp._prologCheck = verif;
-    if (verif.ok && verif.conflicts?.length > 0) {
+    const conflicts = addedConflicts(verif, baseline);
+    if (conflicts.length) {
       hyp.status = 'falsified';
-      falsified.push({hyp, verif});
+      falsified.push({hyp, verif: {...verif, conflicts}});
     } else {
       // Lab verification also depends on the final rule patch and the recorded telescope target.
       if (hyp.status === 'falsified' || (hyp.status === 'verified' &&
@@ -1167,10 +1219,9 @@ export async function evolveDiscoveryTurn({
   const prunedStates = [];
   for (const [idx, {hyp, verif}] of falsified.entries()) {
     const prunedQ = Number((0.09 + ((idx * 0.02) % 0.07)).toFixed(2));
-    const prunedSnap = discoverySnapshot(
+    if (archivedProof(hyp.label, [hyp.prologRule, hyp.conflictRule].filter(Boolean), verif.conflicts)) continue;
+    const prunedSnap = snapshot(
       {...turn, hypotheses: [hyp], rulePatches: [], numericalModel: null},
-      evidence,
-      baseParent,
       verif,
       {
         prunedMode: true,
@@ -1191,80 +1242,60 @@ export async function evolveDiscoveryTurn({
     prunedStates.push(prunedState);
   }
 
-  function checkedTrunk(verification, rulePatches) {
-    if (verificationContext.neptuneLab && hasVerifiedDiscovery(verification, {...verificationContext, evidence})) {
-      const body = verification.predictions[0].body;
-      const candidate = surviving.find(hyp => hyp.id === body);
-      if (candidate?.evidence?.some(id => evidence.some(item => item.id === id && item.testedBody === body && item.simulation?.outcome === 'hit')))
-        candidate.status = 'verified';
+  options.retiredHypotheses = falsified.map(({hyp}) => cleanId(hyp.id, 'hyp', hyp.label));
+  let accepted = {...turn, hypotheses: surviving};
+  let draft = snapshot(accepted);
+  let proof = await verifyDiscoveryClauses(draft.predicates, verifyFn);
+
+  // Attribute a patch conflict only if the same trunk without that patch set passes
+  // the corresponding query. Inherited conflicts are not new counterexamples.
+  if (proof.ok && proof.conflicts?.length && turn.rulePatches?.length) {
+    const withoutPatches = {...accepted, rulePatches: []};
+    const cleanDraft = snapshot(withoutPatches);
+    const clean = await verifyDiscoveryClauses(cleanDraft.predicates, verifyFn);
+    const conflicts = addedConflicts(proof, clean);
+    if (conflicts.length) {
+      const previous = archivedProof('冲突规则补丁', turn.rulePatches.map(patch => patch.prologRule), conflicts);
+      if (!previous) prunedStates.push(appendDiscoveryState(session, referenceStates, {
+        ...draft,
+        parent: baseParent.id || null,
+        title: `规则冲突剪枝 · ${turn.title}`,
+        shortTitle: '冲突规则补丁',
+        status: '已证伪剪枝',
+        sourceStatus: 'pruned',
+        q: 0.11,
+        prolog: {...proof, conflicts},
+      }));
+      accepted = withoutPatches;
+      draft = cleanDraft;
+      proof = clean;
     }
-    return discoverySnapshot({...turn, hypotheses: surviving, rulePatches}, evidence, baseParent, verification, verificationContext);
   }
 
-  const trunkDraft = discoverySnapshot(
-    {
-      ...turn,
-      hypotheses: surviving,
-    },
-    evidence,
-    baseParent,
-    null,
-    surviving.length === 0 && falsified.length > 0
-      ? {
-          titleOverride: `${turn.title}（已剪枝冲突假说）`,
-        }
-      : {},
-  );
-  let trunkVerif = await verifyDiscoveryClauses(trunkDraft.predicates, verifyFn);
-
-  // If LLM rulePatches inadvertently triggered a conflict on trunk, spawn a pruned patch branch and keep trunk consistent
-  if (trunkVerif.ok && trunkVerif.conflicts?.length > 0 && (turn.rulePatches || []).length > 0) {
-    const badPatchState = appendDiscoveryState(session, referenceStates, {
-      ...trunkDraft,
-      parent: baseParent.id || null,
-      title: `规则冲突剪枝 · ${turn.title}`,
-      shortTitle: '冲突规则补丁',
-      status: '已证伪剪枝',
-      sourceStatus: 'pruned',
-      q: 0.11,
-      prolog: trunkVerif,
-    });
-    prunedStates.push(badPatchState);
-    const cleanTrunkDraft = discoverySnapshot(
-      {...turn, hypotheses: surviving, rulePatches: []},
-      evidence,
-      baseParent,
-    );
-    trunkVerif = await verifyDiscoveryClauses(cleanTrunkDraft.predicates, verifyFn);
-    const cleanTrunk = appendDiscoveryState(session, referenceStates, {
-      ...checkedTrunk(trunkVerif, []),
-      parent: baseParent.id || null,
-      entryId,
-    });
-    session.selectedState = cleanTrunk.id;
-    return {
-      trunkState: cleanTrunk,
-      prunedStates,
-      prologVerification: trunkVerif,
-      clauseDiff: cleanTrunkDraft.clauseDiff,
-      baseGroundedCount: baseGrounded.predicates.length,
-    };
+  if (!proof.ok) {
+    // Keep the failed attempt inspectable/reparable without making its new clauses
+    // the starting program for every subsequent model call.
+    const recorded = {...turn, groundedFacts: [], hypotheses: [], rulePatches: [], numericalModel: null};
+    const retained = snapshot(recorded);
+    const retainedById = new Map(retained.predicates.map(p => [p.id, p.code]));
+    const rejectedClauses = draft.predicates.filter(p => retainedById.get(p.id) !== p.code)
+      .map(({id, code}) => ({id, code}));
+    proof = {...proof, rejectedClauses};
+    accepted = recorded;
   }
-
-  const finalTrunkSnap = checkedTrunk(trunkVerif, turn.rulePatches);
+  if (toolVerification) proof = {...proof, toolVerification};
+  if (verificationContext.neptuneLab && hasVerifiedDiscovery(proof, {...options, evidence})) {
+    const body = (toolVerification || proof).predictions?.[0]?.body;
+    const candidate = accepted.hypotheses.find(hyp => hyp.id === body);
+    if (candidate?.evidence?.some(id => evidence.some(item => item.id === id && item.testedBody === body && item.simulation?.outcome === 'hit')))
+      candidate.status = 'verified';
+  }
+  const finalTrunk = snapshot(accepted, proof);
   const trunkState = appendDiscoveryState(session, referenceStates, {
-    ...finalTrunkSnap,
-    parent: baseParent.id || null,
-    entryId,
+    ...finalTrunk, parent: baseParent.id || null, entryId,
   });
   session.selectedState = trunkState.id;
-
-  return {
-    trunkState,
-    prunedStates,
-    prologVerification: trunkVerif,
-    clauseDiff: finalTrunkSnap.clauseDiff,
-  };
+  return {trunkState, prunedStates, prologVerification: proof, clauseDiff: finalTrunk.clauseDiff};
 }
 
 export function forkCaseToDiscovery(sourceCase, allSourceStates, targetStateId) {
@@ -1567,8 +1598,15 @@ function renderNumericalKernel(entry, model, onParameterChange) {
   return host;
 }
 
-function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange}) {
+function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange, unverifiedDraft}) {
   const turn = entry.discovery;
+  if (unverifiedDraft) {
+    const draft = el('section', null, 'ns-stage');
+    draft.append(el('h3', '模型原始提议 · 未通过本轮检验'));
+    if (turn.title) draft.append(el('strong', turn.title));
+    if (turn.summary) draft.append(el('p', turn.summary));
+    audit.append(draft);
+  }
   // Stage 1: Data Grounding
   const stage1 = el('section', null, 'ns-stage');
   const s1Head = el('div', null, 'ns-stage-head');
@@ -1624,6 +1662,8 @@ function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic
       el('span', verdict.label, `discovery-verdict ${verdict.cls}`),
     );
     card.append(heading, el('p', hypothesis.mechanism));
+    if (hypothesis._prologCheck?.ok === false && hypothesis._prologCheck.error)
+      card.append(el('p', hypothesis._prologCheck.error, 'error'));
     const dl = el('dl');
     for (const [label, text] of [
       ['可区分预言', hypothesis.prediction],
@@ -1685,12 +1725,12 @@ function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic
   s3Head.append(el('span', '03', 'ns-step-num'), el('h3', '双引擎验证 · Scryer Prolog + 数值计算核'));
   stage3.append(s3Head);
 
-  const verif = entry.prologVerification || fallbackSymbolicSummary([]);
+  const verif = entry.prologVerification || {};
   const symBox = el('div', null, 'ns-symbolic-box');
   const symTop = el('div', null, 'ns-symbolic-top');
 
-  let badgeText = '未导出已定义的冲突（不代表科学正确）';
-  let badgeCls = 'is-pass';
+  let badgeText = verif.ok === true ? '未导出已定义的冲突' : '尚无执行结果';
+  let badgeCls = verif.ok === true ? 'is-pass' : 'is-fail';
   if (verif.ok === false && verif.error) {
     badgeText = '✕ 符号校验失败 · ' + verif.error;
     badgeCls = 'is-fail';
@@ -1739,6 +1779,27 @@ function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic
   for (const ep of verif.explainedPhenomena || []) {
     proofLines.push(`explained_phenomenon(${ep.phenomenon}, ${ep.by})`);
   }
+  const toolProof = verif.toolVerification;
+  const causes = {
+    old_catalog_as_sole_cause: '仅用古星表误差解释残差',
+    single_station_as_sole_cause: '仅用单台仪器偏差解释残差',
+  };
+  const archiveProof = toolProof?.ok ? toolProof : verif;
+  if (archiveProof.ok) {
+    for (const cause of archiveProof.ruledOut || []) {
+      if (Object.hasOwn(causes, cause)) proofLines.unshift(`case_rules_out(${cause}) · 排除“${causes[cause]}”`);
+    }
+  }
+  if (toolProof) {
+    const independent = el('div', null, 'ns-proof-list');
+    independent.append(el('strong', '档案与模拟报告的独立查询'));
+    if (!toolProof.ok) independent.append(el('p', toolProof.error || '查询未完成', 'error'));
+    for (const p of toolProof.predictions || [])
+      independent.append(el('code', `testable_prediction(${p.body}, ${p.lon}, ${p.tol}, ${p.mag}, ${p.disk})`, 'ns-proof-line'));
+    for (const v of toolProof.verified || [])
+      independent.append(el('code', `empirically_verified(${v.body}, ${v.match})`, 'ns-proof-line'));
+    symBox.append(independent);
+  }
   if (proofLines.length) {
     const proofList = el('div', null, 'ns-proof-list');
     for (const line of proofLines.slice(0, 6)) {
@@ -1770,7 +1831,7 @@ function populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic
 
 export function renderDiscoveryTurn(
   entry,
-  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange, neptuneLab = false, groundedIds = [], executeAction, action: selectedAction},
+  {useSuggestion, submitSuggestion, inspect, inspectLogic, inspectTree, selectPrunedState, canContinue, onNumericalChange, neptuneLab = false, groundedIds = [], executeAction, action: selectedAction, previouslyPrunedLabels = []},
 ) {
   const turn = entry.discovery;
   const block = el('section', null, neptuneLab ? 'discovery-turn demo-reply' : 'discovery-turn ns-turn-card');
@@ -1782,14 +1843,17 @@ export function renderDiscoveryTurn(
     archives: neptuneLab ? NEPTUNE_OBSERVATION_ARCHIVES : [],
     groundedIds,
     evidence: entry.context?.evidence || [],
-    verification: entry.prologVerification,
-    numericalFailure,
+    verification: entry.prologVerification, numericalRun: run,
+    numericalFailure, followUpAfterTest: Boolean(entry.context?.followUpAfterTest),
   }) : selectedAction;
 
-  const verified = hasVerifiedDiscovery(entry.prologVerification, {
+  const verified = !entry.context?.followUpAfterTest && hasVerifiedDiscovery(entry.prologVerification, {
     neptuneLab, numericalFailure, evidence: entry.context?.evidence || [],
   });
+  const modelFailed = entry.prologVerification?.ok !== true || Boolean(entry.prologVerification?.conflicts?.length) ||
+    numericalFailure || Boolean(turn.hypotheses?.some(h => h._prologCheck?.ok === false));
   function verdictFor(status) {
+    if (neptuneLab && modelFailed) return VERDICT_META.proposed;
     if (neptuneLab && status === 'verified') {
       return verified ? {...VERDICT_META.verified, label: '模拟观测支持'} : VERDICT_META.proposed;
     }
@@ -1800,10 +1864,13 @@ export function renderDiscoveryTurn(
   const head = el('header', null, 'ns-turn-head');
   const titleRow = el('div', null, 'ns-turn-title-row');
   if (entry.stateId && !neptuneLab) titleRow.append(el('span', entry.stateId, 'ns-state-code'));
-  if (neptuneLab) head.append(renderNeptuneTrace(entry, run, verified));
-  titleRow.append(el('h2', turn.title));
+  const finding = neptuneLab ? neptuneTurnFinding(entry, {
+    action, verified, failed: modelFailed, previouslyPrunedLabels,
+  }) : turn;
+  if (neptuneLab) head.append(renderNeptuneTrace(entry, run, verified, previouslyPrunedLabels));
+  titleRow.append(el('h2', finding.title));
   head.append(titleRow);
-  head.append(el('p', turn.summary, 'ns-turn-summary'));
+  if (finding.summary) head.append(el('p', finding.summary, 'ns-turn-summary'));
   const ver = entry.prologVerification;
   const counts = [
     `${turn.groundedFacts?.length || 0} 条接地事实`,
@@ -1832,7 +1899,7 @@ export function renderDiscoveryTurn(
 
   // Full technical audit stays accessible without dominating the narrative.
   const audit = el('details', null, 'ns-audit-details');
-  audit.append(el('summary', '查看证据与规则'));
+  audit.append(el('summary', neptuneLab && modelFailed ? '查看执行错误与模型草稿' : '查看证据与规则'));
   if (!neptuneLab && turn.hypotheses?.length) {
     const overview = el('section', null, 'ns-hypothesis-overview');
     overview.append(el('h3', '本轮假说检验'));
@@ -1849,7 +1916,7 @@ export function renderDiscoveryTurn(
   }
 
   function populateAudit() {
-    populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange});
+    populateDiscoveryAudit(audit, entry, {verdictFor, inspect, inspectLogic, inspectTree, onNumericalChange, unverifiedDraft: neptuneLab && modelFailed});
   }
   if (neptuneLab) {
     audit.ontoggle = () => {
@@ -1861,30 +1928,29 @@ export function renderDiscoveryTurn(
   // Show only the selected research action; never a permanent tool menu.
   if (canContinue && action) {
     const next = el('section', null, 'ns-stage ns-agent-action');
-    if (action.action === 'request_experiment') {
-      const {longitudeDeg, toleranceDeg} = action.parameters;
-      next.append(el('p', `要用模拟望远镜检查黄经 ${longitudeDeg}° ± ${toleranceDeg}° 吗？确认后，我会用星图比对这片天区。`));
+    if (neptuneLab) {
+      if (action.action === 'ask_user' && !modelFailed) {
+        next.append(el('p', action.question || action.label || action.prompt));
+        if (action.reason && action.reason !== next.textContent) next.append(el('small', action.reason));
+      } else if (action.action !== 'conclude' && executeAction && submitSuggestion) {
+        const labels = {
+          request_experiment: '执行模拟观测',
+          repair: '重新校验模型',
+          continue: '继续自动推演',
+          request_evidence: '继续调取档案',
+        };
+        if (labels[action.action]) next.append(button(labels[action.action], () => executeAction(action), 'primary-btn'));
+      }
     } else if (action.action === 'conclude') {
-      if (!neptuneLab) next.append(el('h3', '研究结论'), el('strong', action.label), el('p', action.reason));
+      next.append(el('h3', '研究结论'), el('strong', action.label), el('p', action.reason));
     } else {
-      next.append(
-        el('h3', neptuneLab && action.action === 'ask_user' ? '需要你的判断' : '下一步探索建议'),
-        el('strong', action.label),
-      );
+      next.append(el('h3', '下一步探索建议'), el('strong', action.label));
       if (action.reason) next.append(el('p', action.reason));
-      if (action.action === 'request_evidence') next.append(el('p', action.title, 'ns-muted-note'));
-    }
-
-    if (action.action === 'ask_user' && neptuneLab) {
-      if (action.prompt && action.prompt !== action.reason && action.prompt !== action.label)
-        next.append(el('p', action.prompt));
-      // The composer stays available directly below this question.
-    } else if (action.action === 'ask_user' && submitSuggestion) {
-      next.append(button('按此方向继续分析', () => submitSuggestion(action), 'tool-btn'));
-    } else if (action.action !== 'conclude' && executeAction && submitSuggestion) {
-      const labels = {request_evidence: '载入资料并检验', request_experiment: '执行模拟观测', continue: '继续研究'};
-      const label = neptuneLab && ['continue', 'request_evidence'].includes(action.action) ? '继续自动推演' : labels[action.action];
-      next.append(button(label, () => executeAction(action), 'primary-btn'));
+      if (action.action === 'ask_user' && submitSuggestion) {
+        next.append(button('按此方向继续分析', () => submitSuggestion(action), 'tool-btn'));
+      } else if (action.action === 'continue' && executeAction && submitSuggestion) {
+        next.append(button('继续研究', () => executeAction(action), 'primary-btn'));
+      }
     }
     if (next.childElementCount) block.append(next);
   }

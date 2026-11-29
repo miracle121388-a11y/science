@@ -283,9 +283,81 @@ test('a verification error leaves provider conclusions unverified', async () => 
     evidence: [{id: 'case-berlin', title: '用户复测', text: '独立复测得到读数 12。'}],
   });
   assert.equal(result.trunkState.status, '符号校验失败 · 待修复');
+  assert.equal(result.trunkState.title, '符号规则待修复');
+  assert.equal(result.trunkState.graph.title, result.trunkState.shortTitle);
   assert.notEqual(result.trunkState.sourceStatus, 'discovered');
   assert.equal(result.prunedStates.length, 0);
   assert.deepEqual(turn.hypotheses.map(({status}) => status), ['proposed', 'proposed']);
+});
+
+test('inherited conflicts do not prune unrelated hypotheses or re-create disproved branches', async () => {
+  const session = {states: []};
+  const parent = appendDiscoveryState(session, [], seedDiscoveryState());
+  parent.predicates.push({id: 'old_conflict', code: 'integrity_conflict(previous_rule, old_evidence).'});
+  const disproved = {
+    id: 'site_bias', label: '单站偏差', prologRule: 'candidate(site_bias).',
+    conflictRule: 'integrity_conflict(site_bias, independent_readings) :- candidate(site_bias).',
+    status: 'proposed',
+  };
+  const proposal = {title: '检查竞争解释', summary: '比较两条候选路径。', hypotheses: [disproved, signal]};
+  const first = await evolveDiscoveryTurn({session, parentState: parent, turn: structuredClone(proposal)});
+  assert.equal(first.prunedStates.length, 1);
+  assert.deepEqual(first.prunedStates[0].prolog.conflicts, [{conflictType: 'site_bias', detail: 'independent_readings'}]);
+  assert.ok(first.trunkState.predicates.some(p => p.code === signal.prologRule));
+  assert.ok(!first.trunkState.predicates.some(p => p.code === disproved.prologRule));
+  assert.deepEqual(first.prologVerification.conflicts, [{conflictType: 'previous_rule', detail: 'old_evidence'}]);
+  const repeat = await evolveDiscoveryTurn({session, parentState: first.trunkState, turn: structuredClone(proposal)});
+  assert.equal(repeat.prunedStates.length, 0);
+  assert.equal(session.states.filter(s => s.sourceStatus === 'pruned').length, 1);
+});
+
+test('invalid model clauses can be repaired without contaminating an isolated archive prediction', async () => {
+  const {NEPTUNE_OBSERVATION_ARCHIVES, simulateTelescopeObservation} = await import('../public/neptune-grounding.js');
+  const session = {reference: 'neptune-lab', states: []};
+  const parent = appendDiscoveryState(session, [], seedDiscoveryState());
+  const forecast = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.id === 'forecast_search_window');
+  const stations = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.id === 'obs_three_observatories');
+  const first = await evolveDiscoveryTurn({session, parentState: parent, evidence: [stations],
+    turn: {title: '比对台站与新版星历', hypotheses: []}});
+  assert.deepEqual([...first.prologVerification.ruledOut].sort(), ['old_catalog_as_sole_cause', 'single_station_as_sole_cause']);
+  assert.equal(first.prologVerification.toolVerification, undefined);
+  const failedClause = {id: 'orbit_guess', action: 'add', prologRule:
+    'explains_anomaly(uranus, By) :- By is Unbound + 1.'};
+  const turn = {title: '尝试轨道模型', hypotheses: [], rulePatches: [failedClause,
+    {id: 'tool_forecast_window', action: 'add', prologRule: 'made_up_position(0).'}]};
+  const failed = await evolveDiscoveryTurn({session, parentState: first.trunkState, evidence: [stations, forecast], turn});
+  assert.equal(failed.prologVerification.ok, false);
+  assert.equal(failed.trunkState.shortTitle, '巡天预报待模拟观测');
+  assert.equal(failed.prologVerification.failedQuery, 'explains_anomaly(Target, By)');
+  assert.deepEqual(failed.prologVerification.rejectedClauses, [{id: failedClause.id, code: failedClause.prologRule}]);
+  assert.ok(!failed.trunkState.predicates.some(p => p.id === failedClause.id || p.code.includes('made_up_position')));
+  const source = failed.trunkState.predicates.find(p => p.id === 'tool_forecast_window');
+  assert.ok(source.nodeIds.includes(forecast.id));
+  assert.equal(source.sourceEvidenceId, forecast.id);
+  assert.equal(failed.trunkState.predicates.filter(p => p.id === 'tool_station_test').length, 1);
+  assert.equal(failed.trunkState.predicates.find(p => p.id === 'tool_station_test').sourceEvidenceId, stations.id);
+  const isolated = failed.trunkState.prolog.toolVerification;
+  assert.equal(isolated.ok, true, isolated.error);
+  assert.equal(isolated.predictions.length, 1);
+  assert.equal(Number(isolated.predictions[0].lon), 326);
+  assert.deepEqual(isolated.verified, []);
+  assert.deepEqual(isolated.ruledOut, first.prologVerification.ruledOut);
+
+  const report = simulateTelescopeObservation({longitudeDeg: 326, toleranceDeg: 1});
+  const hit = {...report.observationItem, testedBody: isolated.predictions[0].body};
+  const followup = await evolveDiscoveryTurn({session, parentState: failed.trunkState,
+    evidence: [stations, forecast, hit], turn: {...turn, title: '质量已求得',
+      summary: '天体质量已知', numericalError: '无法计算质量', rulePatches: [
+      {...failedClause, action: 'modify', prologRule: 'explains_anomaly(uranus, candidate_outer_body).'},
+      {id: 'added_alias', prologRule: 'testable_prediction(other, 5, 1, 8, 1).'},
+    ]}});
+  assert.equal(followup.prologVerification.ok, true);
+  assert.ok(followup.trunkState.predicates.some(p => p.id === failedClause.id && p.code.includes('candidate_outer_body')));
+  assert.equal(followup.prologVerification.predictions.length, 2);
+  assert.equal(followup.prologVerification.toolVerification.predictions.length, 1);
+  assert.equal(followup.prologVerification.toolVerification.verified.length, 1);
+  assert.equal(followup.trunkState.graph.title, '模拟巡天命中预测天区');
+  assert.doesNotMatch(followup.trunkState.assessment + followup.trunkState.diagnosis, /质量/);
 });
 
 test('archive forks clone prior states and do not reconstruct live evidence', async () => {
@@ -364,6 +436,61 @@ test('Neptune workbench offers staged prompts for editing without attaching evid
     for (const suggestion of drafts) assert.deepEqual(Object.keys(suggestion).sort(), ['label', 'prompt']);
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test('failed proposals stay in the audit, including saved turns made before repair actions existed', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = createMiniDom();
+  try {
+    const draft = '亮度反演给出半径约2.4万公里、距离约35–40 AU';
+    const entry = {
+      discovery: {title: draft, summary: '质量约 1 M⊕', numericalError: 'parameters 必须为最多 32 项的数组'},
+      prologVerification: {ok: false, error: 'explains_anomaly 查询中断'},
+    };
+    const view = renderDiscoveryTurn(entry, {neptuneLab: true, canContinue: true});
+    assert.match(view.textContent, /本轮模型尚未通过检验/);
+    assert.doesNotMatch(view.textContent, /2\.4万|35–40|M⊕/);
+    const audit = view.findAll(node => node.className === 'ns-audit-details')[0];
+    audit.open = true;
+    audit.ontoggle();
+    assert.ok(audit.textContent.includes(draft));
+    assert.match(audit.textContent, /未通过本轮检验|未通过检验/);
+    assert.match(audit.textContent, /explains_anomaly 查询中断/);
+    assert.match(audit.textContent, /最多 32 项/);
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test('a failed model cannot conceal or extend an independently confirmed telescope result', async () => {
+  const {NEPTUNE_OBSERVATION_ARCHIVES, simulateTelescopeObservation} = await import('../public/neptune-grounding.js');
+  const previousDocument = globalThis.document;
+  globalThis.document = createMiniDom();
+  try {
+    const body = 'trans_uranian_giant';
+    const forecast = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.id === 'forecast_search_window');
+    const hit = {...simulateTelescopeObservation({longitudeDeg: 326, toleranceDeg: 1}).observationItem, testedBody: body};
+    const view = renderDiscoveryTurn({
+      discovery: {title: '反演得出 35–40 AU', summary: '质量约 1 M⊕', numericalError: '参数格式错误'},
+      context: {evidence: [forecast, hit]},
+      prologVerification: {ok: false, error: '模型规则未执行', toolVerification: {
+        ok: true, predictions: [{body, lon: 326, tol: 1}], verified: [{body, match: 'within_search_window'}],
+      }},
+    }, {neptuneLab: true, canContinue: true, action: {action: 'conclude'}});
+    assert.match(view.textContent, /模拟巡天命中预测天区/);
+    assert.match(view.textContent, /326\.87°/);
+    assert.match(view.textContent, /模型未能求值/);
+    assert.doesNotMatch(view.textContent, /35–40|M⊕|重新校验模型|执行模拟观测/);
+    const stale = renderNeptuneTrace({
+      prologVerification: {ok: true}, prunedStates: [
+        {shortTitle: '单台仪器误差', prolog: {ok: true, conflicts: [{}]}},
+        {shortTitle: '冲突规则补丁', prolog: {ok: true, conflicts: [{}]}},
+      ],
+    }, null, false, ['单台仪器误差']);
+    assert.doesNotMatch(stale.textContent, /排除/);
+  } finally {
+    globalThis.document = previousDocument;
   }
 });
 
