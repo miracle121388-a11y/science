@@ -2755,3 +2755,6 @@ body.personal-review:not(.step-graph-open) #graphHost,body.personal-review:not(.
 .step-source,.cb-tree-help {font-size:13px;color:#50675e}
 .cb-tree-help {margin:0;padding:8px 12px;background:#f7faf8;line-height:1.45}
 .personal-review #messages[hidden] {display:none !important}
+.step-comparisons {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px}
+.step-comparisons section {border:1px solid var(--line);border-radius:6px;padding:12px}
+.step-comparisons p {font-size:13px;line-height:1.55;margin:8px 0 0;white-space:pre-line}

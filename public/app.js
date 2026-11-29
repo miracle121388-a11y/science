@@ -384,8 +384,9 @@ function renderReview(s) {
           return false;
         }
         const name = state.id + '-' + source + '.txt';
+        const evidenceId = crypto.randomUUID();
         s.files.push({
-          id: crypto.randomUUID(),
+          id: evidenceId,
           name,
           text: note,
           reviewState: state.id,
@@ -402,7 +403,7 @@ function renderReview(s) {
             note +
             '\n使用原定判据核对，指出支持或削弱当前解释的证据、仍缺什么。保留资料中对模拟或实测的标注。',
           'run',
-          {evidenceSource: source},
+          {evidenceSource: source, evidenceId},
         );
         return true;
       },
@@ -1187,10 +1188,17 @@ async function run(s, opts, retry) {
     const pathIds = new Set();
     if (!isDiscovery(s) && !s.reference && opts.parentId) {
       const byState = new Map(allStates(s).map(st => [st.id, st]));
-      for (let st = byState.get(opts.parentId); st && !pathIds.has(st.id); st = byState.get(st.parent))
+      const pending = [opts.parentId];
+      while (pending.length) {
+        const st = byState.get(pending.pop());
+        if (!st || pathIds.has(st.id)) continue;
         pathIds.add(st.id);
+        pending.push(st.parent, ...(st.compared || []));
+      }
     }
-    const files = s.files.filter(f => !f.reviewState || pathIds.has(f.reviewState) || f.reviewState === opts.parentId).slice(-12);
+    const files = s.files.filter(f =>
+      !f.reviewState || f.id === opts.context?.evidenceId || pathIds.has(f.reviewState)
+    ).slice(-12);
     const pics = files.filter(f => f.data);
     if (pics.length > 2) throw Error('每次模型请求最多分析两张图像，请移除其余图像后重试。');
     const scopedMessages = pathIds.size ? allStates(s).filter(st => pathIds.has(st.id) && st.entryId)
@@ -1276,6 +1284,8 @@ async function run(s, opts, retry) {
     if (response.result) {
       if (opts.guided || opts.parentId) {
         const completed = resultState(s, referenceStates(s), entry, opts.parentId);
+        const evidenceFile = s.files.find(f => f.id === opts.context?.evidenceId);
+        if (evidenceFile) evidenceFile.reviewState = completed.id;
         if (opts.guided) compareInvestigations(s, referenceStates(s), completed);
         if (opts.guided) delete s.build;
       }
@@ -1577,7 +1587,7 @@ function submit(text, phase, extraContext) {
   run(s, {
     prompt: text,
     context:
-      takeContext() ||
+      (!extraContext && takeContext()) ||
       (parent
         ? {
             state: parent.id,
@@ -1996,7 +2006,15 @@ try {
     const caseId = params.get('case') || (legacyUranus ? 'uranus' : null);
     if (byId.has(requested)) await select(byId.get(requested));
     else if (referenceLoaders.has(caseId)) await openWalkthrough(caseId, params.get('state'));
-    else await select(null);
+    else {
+      await select(null);
+      const question = params.get('question')?.trim().slice(0, 2000);
+      if (question) {
+        $('#prompt').value = question;
+        syncPromptHeight();
+        $('#prompt').focus();
+      }
+    }
   }
   for (const s of resumed) {
     if (s.reference) await loadReference(s.reference);

@@ -94,6 +94,19 @@ export function renderStepReview(state, entry, states, actions) {
     card.append(el('p', text.length > 220 ? text.slice(0, 217) + '…' : text, 'step-summary'));
   if (entry?.context?.evidenceSource)
     card.append(el('p', '本步补充资料 · ' + entry.context.evidenceSource, 'step-source'));
+  if (state.compared?.length) {
+    const comparisons = el('div', null, 'step-comparisons');
+    for (const id of state.compared) {
+      const source = states.find(st => st.id === id);
+      if (!source) continue;
+      const route = source.build?.routes?.[source.build.choice];
+      const row = el('section');
+      row.append(button(id + ' · ' + (route?.label || source.title), () => actions.select(source), 'step-link'));
+      row.append(el('p', source.build?.criterion || source.assessment));
+      comparisons.append(row);
+    }
+    card.append(comparisons);
+  }
   const next = el('section', null, 'step-next');
   next.append(el('h3', '下一步'), el('p', v.action.why));
   const execute = () => {
