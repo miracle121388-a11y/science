@@ -1,6 +1,7 @@
 import {arxiv, paperPDF} from './literature.mjs';
 import {labRuntime} from './lab-runtime.mjs';
 import {jobRoute, cloudRoute} from './jobs.mjs';
+import {measuredDifference} from './public/research-tree.js';
 import {evaluate} from './public/engine.js';
 import {readStudyMap, mapFromExperiment} from './public/study-map.js';
 import {infer} from './public/logic.js';
@@ -22,7 +23,7 @@ const runFormat =
   modelGuide;
 
 const guidedMapGuide = `
-本轮是引导式搭建。可直接计算的题照常提供可执行模型。若需缺失的实测数据才可判定，则 model、logic、graph 都留 null，不以示例参数代替测量。把本轮检验写成 experiment:{principles:[条目],baseline:条目,prediction:条目,measurement:条目,nextAction:一句具体的下一步}。每个条目是 {label:"4–12字具体名称",detail:"与本轮假说的具体关系",formula:"可选的物理或统计表达式"}。principles 只含支撑基线的已知规律或方法；baseline 是供比较的参照模型、仪器或对照组；prediction 是本次假说相对对照的可区分预言；measurement 是检验预言所需且尚未取得的独立测量，label 以“待测”或“待取得”开头，detail 说明所需的变量、时间或单位。计算和预测须区分。不要自行组织图的边。summary 用一句话说明已有材料显示什么。若材料只有现象，写成可检验的预测；必要限定紧跟对应结论。适用条件放在 limits。title 写成树节点上的短标题，直接写测到的差异或要检验的预测，尽量在16字内。summary 先写一条具体发现。归因未定时可写“这次比较只说明两组有差异”，把能区分原因的一次复测写在 nextStep。不要枚举缺项。输出完整 JSON。`;
+本轮是引导式搭建。可直接计算的题照常提供可执行模型。若需缺失的实测数据才可判定，则 model、logic、graph 都留 null，不以示例参数代替测量。把本轮检验写成 experiment:{principles:[条目],baseline:条目,prediction:条目,measurement:条目,nextAction:一句具体的下一步}。每个条目是 {label:"4–12字具体名称",detail:"与本轮假说的具体关系",formula:"可选的物理或统计表达式"}。principles 只含支撑基线的已知规律或方法；baseline 是供比较的参照模型、仪器或对照组；prediction 是本次假说相对对照的可区分预言；measurement 是检验预言所需且尚未取得的独立测量，label 以“待测”或“待取得”开头，detail 说明所需的变量、时间或单位。计算和预测须区分。不要自行组织图的边。summary 用一句话说明已有材料显示什么。若材料只有现象，写成可检验的预测；必要限定紧跟对应结论。适用条件放在 limits。title 写成树节点上的短标题，直接写测到的差异或要检验的预测，尽量在16字内。summary 先写一条具体发现。归因未定时可写“这次比较只说明两组有差异”，把能区分原因的一次复测写在 nextStep。不要枚举缺项。标题中的组别、比较方向与数值必须逐项对照 summary；差异来源未分清时，直接写两组观测值或温差。给出能区分两种机制的检验，例如保持气流不变单独改变蒸发条件。输出完整 JSON。`;
 function cleanHistory(value) {
   if (!Array.isArray(value)) return [];
   return value
@@ -420,6 +421,7 @@ export async function api(request, env, ctx) {
       const matches = [...f.text.slice(0, at).matchAll(/\[第 (\d+) 页\]/g)];
       if (matches.length) e.page = Number(matches.at(-1)[1]);
     }
+    if (out.evidence.length) out.title = measuredDifference(out.summary) || out.title;
     return reply({result: out, errors, provider: model});
   } catch (e) {
     return reply(

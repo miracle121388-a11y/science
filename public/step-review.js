@@ -1,5 +1,5 @@
 import {el, button, dialog} from './ui.js';
-import {decisionRule} from './research-tree.js';
+import {decisionRule,measuredDifference} from './research-tree.js';
 import {evaluate} from './engine.js';
 
 export function reviewStep(state, entry, states) {
@@ -77,8 +77,9 @@ export function renderStepReview(state, entry, states, actions) {
   const card = el('article',null,'step-review');
   card.append(el('small',state.id+' / '+v.status,'step-source'));
   const route = state.build?.routes?.[state.build.choice];
-  const title = entry?.provider === '研究方案' && route
-    ? '检验'+route.label : state.title;
+  const finding = entry?.sourceNames?.length && measuredDifference(entry.result?.summary);
+  const title = finding || (entry?.provider === '研究方案' && route
+    ? '检验'+route.label : state.title);
   card.append(el('h2', title || v.status));
   if(v.metrics.length) {
     const grid=el('dl',null,'result-metrics');

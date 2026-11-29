@@ -229,7 +229,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
         : s.compared?.length
           ? '两种解释对照'
           : title.replace(/^检验「(.*)」$/, '$1').replace(/^子假说[：:]\s*/, '');
-    b.title = code + ' · ' + title + (Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
+    b.title = code + ' · ' + (panel.classList.contains('reader-tree') ? s.treeLabel || title : title) + (Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
     b.setAttribute('aria-label', b.title);
     b.style.left = x(i) / 10 + '%';
     b.style.top = vertical(y(i));

@@ -1,6 +1,6 @@
 import {renderSharedTree} from './casebook.js';
 import {el,button} from './ui.js';
-import {decisionRule} from './research-tree.js';
+import {decisionRule,measuredDifference} from './research-tree.js';
 
 const get=id=>document.getElementById(id);
 function stage(step) {
@@ -15,9 +15,9 @@ function titleOf(step) {
   if (step.treeLabel) return step.treeLabel;
   if (step.compared?.length) return '比较两种解释';
   if (step.title === '明确问题与已知条件') return '初始观测';
-  if (step.title.length > 18) {
-    const comparison = step.assessment.match(/(?:^|[；。])\s*((?:温差|差值|差额|差距)(?:为|约为|约)?\s*[-+−]?\d+(?:\.\d+)?\s*(?:摄氏度|毫米|毫升|小时|分钟|℃|°C|%|秒|米|克))(?=[（。，；\s]|$)/);
-    if(comparison) return comparison[1].trim();
+  if (step.sources && stage(step)==='研究记录') {
+    const finding=measuredDifference(step.assessment);
+    if(finding) return finding;
   }
   return step.title.replace(/^检验「(.+)」$/, '$1');
 }
@@ -59,7 +59,8 @@ try {
       for(const id of step.compared){
         const j=steps.findIndex(s=>s.id===id);
         if(j<0)continue;
-        basis.append(button(steps[j].treeLabel,()=>select(j)));
+        const branch=steps.find(s=>s.id===steps[j].parent);
+        basis.append(button(branch && stage(branch)==='假说' ? branch.treeLabel : steps[j].treeLabel,()=>select(j)));
         add(basis,'',decisionRule(steps[j].criterion));
       }
     }else if(step.suggested||kind==='假说'){

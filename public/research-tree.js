@@ -3,7 +3,8 @@ export function researchTree(states) {
   const nodes = states.map(state => {
     const build = state.build || {};
     const observation = state.title === '明确问题与已知条件';
-    return {...state, treeLabel: state.treeLabel || (observation ? build.targetLabel : '') ||
+    const finding = state.entryId && build.sourceNames?.length ? measuredDifference(state.assessment) : '';
+    return {...state, treeLabel: finding || state.treeLabel || (observation ? build.targetLabel : '') ||
       (state.compared?.length ? '比较两种解释' : undefined)};
   });
   const proposed = new Map();
@@ -39,4 +40,16 @@ export function decisionRule(value = '') {
   const lines = value.trim().split(/\n+/);
   return lines.length > 2 && lines[0].startsWith('基线：') && lines[1].startsWith('候选：')
     ? lines.slice(2).join('\n') : value;
+}
+
+// Quote a compact measured difference as written. Keep qualifiers and units together.
+export function measuredDifference(text = '') {
+  const sentence = String(text).split(/[。！？\n]/,1)[0];
+  if (!/模拟|观测|实测|记录|测得/.test(sentence) || /假设|假如|预计|预测|若|如果/.test(sentence)) return '';
+  const parts = sentence.split(/[，；;]/).map(s => s.trim());
+  for (const part of parts.reverse()) {
+    const match = part.match(/^((?:(?:温差|差值|差额|差距)(?:为)?|相差|差)(?:约为|约|至少|至多)?\s*[+−-]?\d+(?:\.\d+)?\s*(?:摄氏度|毫升|毫米|小时|分钟|℃|°C|K|mL|mm|kg|s|%|秒|米|克))(?:[（(](?:模拟|观测)[）)])?$/);
+    if (match) return match[1];
+  }
+  return '';
 }

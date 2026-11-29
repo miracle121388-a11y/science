@@ -45,3 +45,13 @@ test('the tree shows proposed siblings until their actual hypothesis is tested',
   assert.equal(researchTree([root,a,run,b]).length,4);
   assert.equal(root.treeLabel,undefined);
 });
+
+test('an observed difference keeps its units and supersedes a reversed generated headline',async()=>{
+  const {measuredDifference,researchTree}=await import('../public/research-tree.js');
+  const text='观测记录显示：带盖甲杯54 °C、敞口乙杯49 °C，相差5 °C；这是课堂模拟记录。';
+  assert.equal(measuredDifference(text),'相差5 °C');
+  assert.equal(measuredDifference('模拟记录显示：两杯温度不同，差值约5 K（模拟）。'),'差值约5 K');
+  assert.equal(measuredDifference('若实测两杯降温不同，相差5 °C。'),'');
+  const s={id:'S2',title:'盖杯多降5度',entryId:'m2',build:{sourceNames:['观测.csv']},assessment:text};
+  assert.equal(researchTree([s])[0].treeLabel,'相差5 °C');
+});
