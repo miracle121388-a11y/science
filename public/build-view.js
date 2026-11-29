@@ -1,5 +1,7 @@
 import {el, button} from './ui.js';
 
+import {decisionRule} from './research-tree.js';
+
 function field(key, label, hint, value, onInput, multiline = true) {
   const wrapper = el('label', null, 'build-field');
   wrapper.append(el('span', label));
@@ -55,7 +57,7 @@ export function renderBuild(
     }
     if (!pending || draft.hypothesis) {
       if(draft.hypothesis)card.append(el('p',draft.hypothesis,'step-summary'));
-      if(draft.criterion)card.append(el('h3','怎么检验'),el('p',draft.criterion,'plan-criterion'));
+      if(draft.criterion)card.append(el('h3','怎么检验'),el('p',decisionRule(draft.criterion),'plan-criterion'));
       const editor=el('details',null,'plan-editor');
       editor.open=Boolean(editorWasOpen || !draft.hypothesis || !draft.criterion);
       editor.append(el('summary','编辑方案'),

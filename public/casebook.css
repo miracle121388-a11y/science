@@ -882,3 +882,11 @@
     margin-top: 5px;
   }
 }
+
+.cb-tree-canvas path[data-proposed]{stroke:#8b928d;stroke-dasharray:4 5}
+.cb-tree-node[data-proposed] .cb-state-dot{border:1.5px dashed #838a83;color:#546759;background:#f8f9f5}
+.cb-tree-node[data-proposed] .cb-state-q{font:10px/1.3 system-ui,sans-serif}
+.draft-tree.casebook{margin:0;border:none;background:#fcfcf9}
+.draft-tree .cb-tree-layout{display:block}
+.draft-tree .cb-tree-frame{max-height:250px;border:0}
+.draft-tree .cb-tree-legend{display:none}

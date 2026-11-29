@@ -29,3 +29,19 @@ test('pendulum results use the chosen node parameters and expose the computed pe
   assert.equal(view.metrics.find(m=>m.label==='周期').value,'2.837 s');
   assert.match(view.summary,/8 s/);
 });
+
+test('the tree shows proposed siblings until their actual hypothesis is tested',async()=>{
+  const {researchTree}=await import('../public/research-tree.js');
+  const routes=[{label:'蒸发',hypothesis:'蒸发带走热量'},{label:'对流',hypothesis:'空气流动带走热量'}];
+  const root={id:'S0',title:'明确问题与已知条件'};
+  const a={id:'S1',parent:'S0',build:{knownState:'S0',routes,choice:0,hypothesis:routes[0].hypothesis,targetLabel:'两杯温差'}};
+  const run={id:'S2',parent:'S1',build:a.build};
+  const tree=researchTree([root,a,run]);
+  assert.equal(tree[0].treeLabel,'两杯温差');
+  assert.equal(tree[3].parent,'S0');
+  assert.equal(tree[3].suggested,true);
+  assert.equal(tree[3].title,'对流');
+  const b={id:'S3',parent:'S0',build:{...a.build,choice:1,hypothesis:routes[1].hypothesis}};
+  assert.equal(researchTree([root,a,run,b]).length,4);
+  assert.equal(root.treeLabel,undefined);
+});

@@ -22,7 +22,7 @@ const runFormat =
   modelGuide;
 
 const guidedMapGuide = `
-本轮是引导式搭建。可直接计算的题照常提供可执行模型。若需缺失的实测数据才可判定，则 model、logic、graph 都留 null，不以示例参数代替测量。把本轮检验写成 experiment:{principles:[条目],baseline:条目,prediction:条目,measurement:条目,nextAction:一句具体的下一步}。每个条目是 {label:"4–12字具体名称",detail:"与本轮假说的具体关系",formula:"可选的物理或统计表达式"}。principles 只含支撑基线的已知规律或方法；baseline 是供比较的参照模型、仪器或对照组；prediction 是本次假说相对对照的可区分预言；measurement 是检验预言所需且尚未取得的独立测量，label 以“待测”或“待取得”开头，detail 说明所需的变量、时间或单位。计算和预测须区分。不要自行组织图的边。summary 用一句话说明已有材料显示什么。若材料只有现象，写成可检验的预测；必要限定紧跟对应结论。适用条件放在 limits。输出完整 JSON。`;
+本轮是引导式搭建。可直接计算的题照常提供可执行模型。若需缺失的实测数据才可判定，则 model、logic、graph 都留 null，不以示例参数代替测量。把本轮检验写成 experiment:{principles:[条目],baseline:条目,prediction:条目,measurement:条目,nextAction:一句具体的下一步}。每个条目是 {label:"4–12字具体名称",detail:"与本轮假说的具体关系",formula:"可选的物理或统计表达式"}。principles 只含支撑基线的已知规律或方法；baseline 是供比较的参照模型、仪器或对照组；prediction 是本次假说相对对照的可区分预言；measurement 是检验预言所需且尚未取得的独立测量，label 以“待测”或“待取得”开头，detail 说明所需的变量、时间或单位。计算和预测须区分。不要自行组织图的边。summary 用一句话说明已有材料显示什么。若材料只有现象，写成可检验的预测；必要限定紧跟对应结论。适用条件放在 limits。title 写成树节点上的短标题，直接写测到的差异或要检验的预测，尽量在16字内。summary 先写一条具体发现。归因未定时可写“这次比较只说明两组有差异”，把能区分原因的一次复测写在 nextStep。不要枚举缺项。输出完整 JSON。`;
 function cleanHistory(value) {
   if (!Array.isArray(value)) return [];
   return value
@@ -130,49 +130,12 @@ export async function api(request, env, ctx) {
       .map(({id, title, kind, topics}) => ({id, title, kind, topics}));
     const discoveryOptions = {availableEvidence, neptuneLab: archives.length > 0, agentInitiated: b.context?.agentInitiated === true};
     const outline = b.phase === 'outline';
-    const qualitative =
-      b.guided &&
-      b.context?.evidenceNeed &&
-      b.context?.alternativeExplanations?.length &&
-      !docs.length &&
-      !images.length;
-    if (
-      qualitative &&
-      b.phase === 'run' &&
-      b.approvedPlan?.criteria?.[0] &&
-      typeof b.context.evidenceNeed === 'string' &&
-      typeof b.approvedPlan.assumptions?.[0] === 'string'
-    ) {
-      const need = b.context.evidenceNeed.trim().slice(0, 500);
-      const criterion = String(b.approvedPlan.criteria[0]);
-      const hypothesis = b.approvedPlan.assumptions[0];
-      const experiment = {
-        baseline: {label: '对照解释', detail: String(b.context.alternativeExplanations[0])},
-        prediction: {label: '本步检验判据', detail: criterion},
-        measurement: {label: '待取得的观测', detail: need},
-        nextAction: need,
-      };
-      return reply({
-        provider: '研究方案',
-        result: {
-          title: '对照预测',
-          summary: criterion,
-          answer: ['待检验解释', hypothesis, '对照判据', criterion, '对照记录', need].join('\n\n'),
-          experiment,
-          studyMap: mapFromExperiment(experiment),
-          limits: ['研究阶段：提出预测。'],
-        },
-      });
-    }
     const plan = b.phase === 'plan',
-      formal = b.phase === 'starter' ? '根据选中资料的实际内容提出一个能着手检验的具体研究问题。返回 {question:一句中文问题}。包含资料中出现的观测或变量。资料只提供研究背景时，提出要补哪种观测的问题，不能编造已有观测或结论。' : discovery ? discoveryGuide + '\n若提供 numericalModel，' + numericalSpec : outline
+      formal = b.phase === 'starter' ? '根据选中资料的实际内容提出一个能着手检验的具体研究问题。返回 {question:一句便于朗读的中文问题}。只问一个关系，尽量在25字内。保留最关键的变量或时间窗；初始值、计算过程、括号说明留给后续分析。资料只提供研究背景时，提出要补哪种观测的问题，不能编造已有观测或结论。' : discovery ? discoveryGuide + '\n若提供 numericalModel，' + numericalSpec : outline
         ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need,baseline?,variant?}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 使用假说原文中最具体的机制名称，通俗、准确，最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；比较两个预测模型时额外给 baseline 与 variant，两者各写一句模型由哪些成分组成。baseline 只含参照机制，variant 才加入候选机制。此时 criterion 只写比对的可观测量与支持或削弱的结果。用独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。known 最多列三条事实。有附件时优先列从原文提取的数值或比较。criterion 只写一个可区分的结果，need 只写一项最有用的记录。每字段尽量在 45 字内；保持假说为待检验，不因联想到历史事件就写成发现。'
         : plan
           ? '仅制定计划，等待用户批准。返回 {title,steps:[字符串],criteria:[字符串],assumptions:[字符串]}。每项验收标准要具体，可判断。不得擅自放宽用户指定的精度或目标；浮点采样用与舍入误差匹配的容差。'
-          : qualitative
-            ? '本次只有现象与待检验的解释。返回 {title,summary,answer,experiment}，各文本简明。' +
-              guidedMapGuide
-            : runFormat + (b.guided ? guidedMapGuide : '') +
+          : runFormat + (b.guided ? guidedMapGuide : '') +
               '另给 nextStep:{kind:"evidence"或"review",detail:"一句下一步"}。先用现有材料完成可做的计算、摘录或比较。在 answer 开头直接写结果，每段只说一件事。保留影响判断的限定。已有材料足以回答当前问题时返回 review。只有独立观测会改变判断时才请求一项。先解决最影响判断的问题，例如组别不明就先核对组别归属，用一句话说明用途，不列清单，不重复已提供的信息；其余情况写出可调整的参数、具体数值或原文出处。明确区分模拟数据和真实观测。';
     const promptEvidence = evidence.map(({id, title, text, source, kind}) => ({
       id,

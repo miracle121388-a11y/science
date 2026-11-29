@@ -37,6 +37,8 @@ import {loadSessions, saveSession} from './db.js';
 import {el, button, dialog, notify, download} from './ui.js';
 import {researchContext} from './library-context.js';
 import {openSourceLibrary} from './source-library.js';
+import {researchTree} from './research-tree.js';
+import {renderSharedTree} from './casebook.js';
 import {shareResearch} from './share.js';
 import {material} from './materials.js';
 import {resultView, exportEntry} from './results.js';
@@ -816,7 +818,7 @@ function drawCasebook(s) {
     bookSession = s?.id;
     bookMemory = {};
   }
-  const newKey = JSON.stringify([s?.id, selected?.id, states.length, !!s?.build, selected?.predicates?.length]);
+  const newKey = JSON.stringify([s?.id, selected?.id, states.length, s?.build?.step, s?.build?.targetLabel, s?.build?.question, s?.build?.routes, s?.build?.choice, selected?.predicates?.length]);
   const origin = $('#draftOrigin');
   origin.hidden = !!selected || !s?.build?.question;
   origin.textContent = origin.hidden ? '' : s.build.question;
@@ -830,6 +832,22 @@ function drawCasebook(s) {
   replayHost.hidden = false;
   $('#caseEmpty').hidden = !!selected;
   if (!selected) {
+    const draft = s?.build;
+    if (draft?.question) {
+      $('#caseEmpty').hidden = true;
+      const chart = el('div', null, 'draft-tree');
+      host.append(el('h2','推演树','pane-heading'), chart);
+      const routes = draft.step === 'hypothesis' ? draft.routes || [] : [];
+      const previews = [{id:'S0', title:draft.targetLabel || draft.question},
+        ...routes.map((r,i)=>({id:'S'+(i+1),parent:'S0',title:r.label,suggested:true}))];
+      function pick(i) {
+        if (i > 0 && draft.choice !== i-1) {
+          chooseRoute(draft,i-1); persist(s); render(); return;
+        }
+        renderSharedTree(chart, previews, i, pick, bookMemory);
+      }
+      pick(routes.length ? (draft.choice || 0)+1 : 0);
+    }
     for (const b of document.querySelectorAll('[data-case-export]')) b.remove();
     return;
   }
@@ -949,6 +967,14 @@ function drawCasebook(s) {
     sourceNote: source.scienceNote,
     scienceSourceUrl: source.scienceSourceUrl,
     walkthroughPath: isPluto ? ['S0', 'S6', 'S10', 'S12', 'S13'] : curated?.walkthroughPath,
+    treeStates: !curated && !live ? researchTree(states) : undefined,
+    onProposed: node => {
+      if (s.build || busy.has(s.id)) return;
+      const draft = comparisonDraft(node.routeBuild, selected.id);
+      chooseRoute(draft, node.routeIndex);
+      s.build = draft;
+      persist(s); render(); scrollToAgentStart();
+    },
     onSelectState: live ? (i) => selectDiscoveryState(s, states[i].id) : selectStep && ((i) => selectStep(states[i])),
     onFocusNode: (id) => focusGraphNode(id, false),
     onBranch: s.build || live ? undefined : (i) => branchFrom(s, states[i]),
@@ -1122,18 +1148,18 @@ function completeDraft(s) {
   const plan = {
     title: d.question,
     steps: [
-      '根据已知条件建立可复核的模型或逻辑关系',
-      '对照指定方法检验假说，给出依据或指出缺失的信息',
+      d.hypothesis,
+      d.criterion,
     ],
     assumptions: [d.hypothesis],
     criteria: [d.criterion],
   };
   const prompt = [
     '研究问题：' + d.question,
-    '用户给定的条件：' + (d.known || '暂无'),
+    d.known && '已知条件：' + d.known,
     '待检验假说：' + d.hypothesis,
     '用户指定的检验方法：' + d.criterion,
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   if (!s.messages.some((m) => m.buildState === parent && m.role === 'user'))
     s.messages.push({role: 'user', content: prompt, buildState: parent});
   const context = {

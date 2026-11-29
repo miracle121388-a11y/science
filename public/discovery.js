@@ -271,7 +271,7 @@ export function confirmKnown(session, referenceStates) {
     parent: d.parent,
     title: '明确问题与已知条件',
     graph,
-    assessment: d.known || '尚未提供独立观测资料。',
+    assessment: d.known || d.question,
     build: {question: d.question, known: d.known, sourceNames:d.sourceNames||[], hypothesis: '', criterion: ''},
   });
   d.knownKey = key;

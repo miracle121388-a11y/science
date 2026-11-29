@@ -1,4 +1,5 @@
 import {el, button, dialog} from './ui.js';
+import {decisionRule} from './research-tree.js';
 import {evaluate} from './engine.js';
 
 export function reviewStep(state, entry, states) {
@@ -63,8 +64,8 @@ export function reviewStep(state, entry, states) {
     } else if (metrics.length && !result.summary) summary = '末次采样 · '+last[result.model.axis.id]+' '+result.model.axis.unit;
   } else if (state.compared?.length) {
     summary = '';
-  } else if (result?.experiment && !observed) {
-    summary = build.criterion || result.experiment.prediction?.detail || summary;
+  } else if (result?.experiment && !observed && (!result.summary || entry.provider === '研究方案')) {
+    summary = decisionRule(build.criterion || result.experiment.prediction?.detail || summary);
   } else if (!parent && !result && !build.known) {
     summary = build.question || summary;
   }
@@ -76,7 +77,7 @@ export function renderStepReview(state, entry, states, actions) {
   const card = el('article',null,'step-review');
   card.append(el('small',state.id+' / '+v.status,'step-source'));
   const route = state.build?.routes?.[state.build.choice];
-  const title = entry?.result?.experiment && !entry.sourceNames?.length && route
+  const title = entry?.provider === '研究方案' && route
     ? '检验'+route.label : state.title;
   card.append(el('h2', title || v.status));
   if(v.metrics.length) {
@@ -95,7 +96,7 @@ export function renderStepReview(state, entry, states, actions) {
       if(!source)continue;
       const branch=source.build?.routes?.[source.build.choice];
       const row=el('section');
-      row.append(button(branch?.label||source.title,()=>actions.select(source),'step-link'),el('p',source.build?.criterion||source.assessment));
+      row.append(button(branch?.label||source.title,()=>actions.select(source),'step-link'),el('p',decisionRule(source.build?.criterion||source.assessment||'')));
       list.append(row);
     }
     card.append(list);

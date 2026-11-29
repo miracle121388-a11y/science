@@ -106,7 +106,7 @@ function treePositions(tree, states) {
   const min = Math.min(...forest.map((p) => p.x)),
     max = Math.max(...forest.map((p) => p.x));
   for (const p of forest) positions.set(p.i, {x: p.x - min + 0.5, depth: p.depth});
-  const slots = max - min + 1;
+  let slots = max - min + 1;
   // A comparison can have a second input in addition to its stored parent.
   const lookup = new Map(states.map((s, i) => [s.id, i]));
   const comparisons = states.map((s, i) =>
@@ -114,15 +114,19 @@ function treePositions(tree, states) {
       (p) => p != null && p < i && positions.has(p) && p !== tree.parents[i],
     ),
   );
+  // A comparison follows both inputs. Move its descendants down with it.
   for (const [i, other] of comparisons.entries()) {
-    const point = positions.get(i),
-      parent = positions.get(tree.parents[i]);
-    if (!point || !parent || !other.length || tree.children[i].length) continue;
-    const inputs = [parent, ...other.map((j) => positions.get(j))];
-    const x = inputs.reduce((sum, p) => sum + p.x, 0) / inputs.length;
-    const depth = Math.max(point.depth, ...inputs.map((p) => p.depth + 1));
-    if (![...positions].some(([j, p]) => j !== i && p.depth === depth && Math.abs(p.x - x) < 0.95))
-      Object.assign(point, {x, depth});
+    const point = positions.get(i), parent = positions.get(tree.parents[i]);
+    if (!point || !parent) continue;
+    const inputs = [parent, ...other.map(j => positions.get(j))];
+    const depth = Math.max(point.depth, ...inputs.map(p => p.depth + 1));
+    if (!other.length && depth === point.depth) continue;
+    let x = other.length ? inputs.reduce((sum,p) => sum+p.x,0) / inputs.length : point.x;
+    const occupied = [...positions].filter(([j,p]) => j !== i && p.depth === depth);
+    if (occupied.some(([,p]) => Math.abs(p.x-x) < 0.95)) x = point.x;
+    while (occupied.some(([,p]) => Math.abs(p.x-x) < 0.95)) x++;
+    Object.assign(point,{x,depth});
+    slots = Math.max(slots,x+0.5);
   }
   return {positions, slots: Math.max(1, slots), comparisons};
 }
@@ -184,6 +188,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
           ? 'cb-active-edge'
           : 'cb-other-edge',
     );
+    if (states[to].suggested) path.dataset.proposed = 'true';
     if (states[to].sourceStatus === 'pruned') path.dataset.pruned = 'true';
     path.setAttribute('vector-effect', 'non-scaling-stroke');
     path.dataset.from = states[from].id;
@@ -191,7 +196,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     svg.append(path);
   }
   for (const {i} of tree.order) {
-    if (tree.parents[i] >= 0) edge(tree.parents[i], i);
+    if (tree.parents[i] >= 0) edge(tree.parents[i], i, list(states[i].compared).includes(states[tree.parents[i]].id));
     for (const from of comparisons[i]) edge(from, i, true);
   }
   const buttons = new Map();
@@ -212,6 +217,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     if (tree.parents[i] === selected) b.dataset.child = 'true';
     if (walk.includes(String(s.id))) b.dataset.guide = 'true';
     if (tree.parents[i] < 0) b.dataset.root = 'true';
+    if (s.suggested) b.dataset.proposed = 'true';
     if (s.sourceStatus === 'discovered') b.dataset.discovery = 'true';
     if (s.sourceStatus === 'pruned') b.dataset.pruned = 'true';
     if (active.has(i)) b.dataset.path = 'true';
@@ -227,20 +233,19 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     b.setAttribute('aria-label', b.title);
     b.style.left = x(i) / 10 + '%';
     b.style.top = vertical(y(i));
-    b.append(el('span', 'cb-state-dot', code));
-    b.append(el('span', 'cb-state-caption', compact ? s.treeLabel || caption : caption));
+    b.append(el('span', 'cb-state-dot', s.suggested ? '◇' : code));
+    b.append(el('span', 'cb-state-caption', s.treeLabel || caption));
+    if (s.suggested) b.append(el('span', 'cb-state-q', '待检验'));
     if (!compact && Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', (compact ? '' : 'Q ') + s.q.toFixed(2)));
     canvas.append(b);
     buttons.set(i, b);
   }
   const legend = el('div', 'cb-tree-legend');
-  legend.append(el('span', 'cb-key-active', '当前路径'), el('span', 'cb-key-other', '其他分支'));
+  legend.append(el('span', 'cb-key-active', '选中路径'));
+  if (states.some((_, i) => !active.has(i))) legend.append(el('span', 'cb-key-other', '其他分支'));
   if (walk.length) legend.append(el('span', 'cb-key-guide', '导览主线'));
   if (comparisons.some((c) => c.length)) legend.append(el('span', 'cb-key-merge', '对照来源'));
   frame.setAttribute('aria-label', '推演状态和分支');
-  if (compact && states.some(s => s.build?.question) && !walk.length) {
-    chart.append(el('p', 'cb-tree-help', '点节点查看这一步。'));
-  }
   frame.append(canvas);
   chart.append(frame);
   if (!compact) chart.append(legend);
@@ -269,7 +274,8 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     strip.prepend(el('span', 'cb-current-marker'));
     strip.append(reading);
     chart.append(strip);
-    canvas.onkeydown = (event) => {
+  }
+  canvas.onkeydown = (event) => {
       const entry = [...buttons].find(([, button]) => button === event.target);
       if (!entry) return;
       const i = entry[0];
@@ -280,11 +286,10 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
       if (target == null || target < 0) return;
       event.preventDefault();
       buttons.get(target)?.focus();
-    };
-  }
+  };
   layout.append(chart);
   panel.append(layout);
-  if (!compact) {
+  if (!compact && !panel.classList.contains('reader-tree') && !panel.classList.contains('draft-tree')) {
     const side = el('aside', 'cb-tree-insight');
     layout.append(side);
     const code = stateCode(current, selected);
@@ -863,12 +868,14 @@ export function mountCasebook(host, options) {
   host.replaceChildren(wrapper);
 
   function historyPanel() {
+    const visible = options.treeStates || states;
+    const choose = onSelectState && (i => i < states.length ? onSelectState(i) : options.onProposed?.(visible[i]));
     renderBranchTree(
       detail,
-      states,
-      tree,
+      visible,
+      visible === states ? tree : hierarchy(visible),
       index,
-      onSelectState,
+      choose,
       memory,
       options.onShowGraph,
       walk,
@@ -1128,5 +1135,7 @@ export function mountCasebook(host, options) {
 
 export function renderSharedTree(panel, states, selected, choose, memory) {
   panel.replaceChildren();
+  panel.classList.add('casebook');
+  loadStyle();
   renderBranchTree(panel, states, hierarchy(states), selected, choose, memory, null, [], false);
 }

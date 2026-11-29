@@ -1,16 +1,19 @@
 import {dialog,el,button} from './ui.js';
 import {reviewStep} from './step-review.js';
+import {researchTree} from './research-tree.js';
 export function shareResearch(s,states) {
   const question = states.find(st=>st.build?.question)?.build.question || s.title;
-  const steps=states.map(st=>{
+  const steps=researchTree(states).map(st=>{
+    if (st.suggested) return {id:st.id,parent:st.parent,suggested:true,title:st.title,hypothesis:st.hypothesis,criterion:st.criterion,compared:[],assessment:'',next:'',sources:''};
     const msg=s.messages.find(m=>m.entryId && m.entryId===st.entryId);
     const review=reviewStep(st,msg,states);
     return {id:st.id,parent:st.parent??null,compared:st.compared||[],title:st.title||st.id,
+      ...(st.treeLabel && {treeLabel:st.treeLabel}),
       assessment:[...review.metrics.map(m=>m.label+' '+m.value),review.summary].filter(Boolean).join('。'),hypothesis:st.build?.hypothesis||'',criterion:review.criterion||'',
-      next:review.action.why||'',sources:(msg?.sourceNames||st.build?.sourceNames||[]).join('、')};
+      next:review.action.kind==='evidence' ? review.action.why||'' : '',sources:(msg?.sourceNames||st.build?.sourceNames||[]).join('、')};
   });
   const d=dialog('分享推演树');
-  d.append(el('p',question),el('p','同事可以点开这 '+steps.length+' 个节点，查看判断、判据、下一步和来源名称。分享的是此刻的只读副本，原始附件留在你的浏览器里。'));
+  d.append(el('p',question),el('p','分享当前推演树和来源名称。原始附件保留在本机。'));
   const status=el('p');status.setAttribute('role','status');
   const make=button('生成只读链接', async()=>{
     make.disabled=true;

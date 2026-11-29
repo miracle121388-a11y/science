@@ -17,6 +17,8 @@ function validate(value){
       if(typeof s[k]!=='string' || s[k].length>5000)throw Error();
       row[k]=s[k];
     }
+    if(s.suggested === true) row.suggested=true;
+    if(typeof s.treeLabel==='string' && s.treeLabel.length<=120) row.treeLabel=s.treeLabel;
     if(!Array.isArray(s.compared) || !s.compared.every(id=>seen.has(id)))throw Error();
     row.compared=[...new Set(s.compared)];seen.add(s.id);return row;
   });

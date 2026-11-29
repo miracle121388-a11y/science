@@ -1,0 +1,28 @@
+:root{color-scheme:light;font:16px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#252b29;background:#faf9f5}
+*{box-sizing:border-box}
+body{margin:0}
+nav,main{width:min(1260px,100%);margin:auto;padding-inline:clamp(16px,4vw,64px)}
+nav{height:66px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d9d9d0}
+nav a{color:#28554b;text-decoration:none;font-size:14px}
+.brand{font:700 24px Georgia,"Songti SC",serif;letter-spacing:.12em;color:#212b26}
+header{padding:clamp(20px,4vw,46px) 0 22px}
+h1{font:600 clamp(25px,3vw,42px)/1.3 Georgia,"Songti SC","STSong",serif;margin:0;overflow-wrap:anywhere}
+details{margin-top:12px}summary{color:#526459;cursor:pointer;font-size:14px}
+h2,h3,p{margin:0}p{overflow-wrap:anywhere}
+.paper{background:#fffefa;border:1px solid #d9d9d0;margin-bottom:32px}
+.figure-title{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dddcd4;padding:12px 20px;gap:8px}
+.figure-title h2{font-size:17px}.figure-title span{font:13px ui-monospace,monospace;color:#686b60}
+.spread{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,30%);align-items:stretch}
+.reader-tree.casebook,.draft-tree.casebook{border:0;background:none;margin:0;border-radius:0;min-width:0}
+.reader-tree .cb-tree-layout,.draft-tree .cb-tree-layout{display:block}
+.reader-tree .cb-tree-frame{max-height:68vh;min-height:290px;border:0;border-radius:0;background:#fffefa}
+.reader-tree .cb-tree-canvas{background:radial-gradient(#dbdace .8px,transparent .9px) 8px 8px / 22px 22px}
+.reader-tree .cb-state-caption{background:#fffefa;font-weight:550;font-size:13px}
+.reader-tree .cb-tree-legend{padding:10px 16px;border-top:1px solid #ebeae3}
+#basis{padding:20px clamp(14px,2vw,26px);border-left:1px solid #dbdcd3;background:#f7f7f1;min-width:0}
+#basis small{font:600 12px ui-monospace,monospace;color:#586a61}
+#basis h3{font:600 21px/1.4 Georgia,"Songti SC",serif;margin:9px 0}
+#basis p{font-size:15px;line-height:1.7;margin:6px 0;white-space:pre-line}
+#basis h4{font-size:13px;margin:16px 0 2px;color:#536459}
+#basis button{font:inherit;cursor:pointer;background:transparent;border:0;border-bottom:1px solid #93a99c;padding:0;color:#245647}
+@media(max-width:760px){.spread{grid-template-columns:minmax(0,1fr)}#basis{border-left:0;border-top:1px solid #d9d9d0;padding:16px}.reader-tree .cb-tree-frame{max-height:50vh;min-height:0}nav{height:52px}}
