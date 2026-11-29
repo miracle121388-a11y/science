@@ -76,10 +76,15 @@ const ISO_BUILTINS = new Set([
   'set_prolog_flag/2',
   'current_prolog_flag/2',
   'member/2',
+  'memberchk/2',
   'append/2',
   'append/3',
   'length/2',
   'reverse/2',
+  'sum_list/2',
+  'same_length/2',
+  'list_min/2',
+  'list_max/2',
   'sort/2',
   'msort/2',
   'keysort/2',
@@ -107,6 +112,14 @@ const ISO_BUILTINS = new Set([
 let cachedWasmModule = null;
 let cachedRuntimePromise = null;
 let executionQueue = Promise.resolve();
+
+// The WASM machine does not preload these predicates. In particular, membership and
+// bounded integer enumeration in model-generated hypotheses require their Scryer modules.
+const ENGINE_IMPORTS = [
+  ':- use_module(library(iso_ext)).',
+  ':- use_module(library(lists), [member/2, memberchk/2, append/2, append/3, length/2, reverse/2, select/3, nth0/3, nth1/3, maplist/2, maplist/3, maplist/4, sum_list/2, same_length/2, list_min/2, list_max/2]).',
+  ':- use_module(library(between), [between/3]).',
+].join('\n');
 
 function nowMs() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -343,7 +356,7 @@ function splitTopLevelOperator(text, op) {
   return null;
 }
 
-function splitTopLevelDelimiters(text) {
+function splitTopLevelDelimiters(text, retainOperators = false) {
   const parts = [];
   let start = 0;
   let paren = 0;
@@ -364,9 +377,11 @@ function splitTopLevelDelimiters(text) {
     else if (paren === 0 && bracket === 0 && brace === 0) {
       if (ch === ',' || ch === ';') {
         parts.push(text.slice(start, i));
+        if (retainOperators) parts.push(ch);
         start = i + 1;
       } else if (ch === '-' && text[i + 1] === '>') {
         parts.push(text.slice(start, i));
+        if (retainOperators) parts.push('->');
         start = i + 2;
         i++;
       }
@@ -525,6 +540,19 @@ function collectBodyIndicators(bodyText, outSet) {
   }
 }
 
+// Scryer can trap while compiling a constant arithmetic expression with an unknown
+// functor. Calling the same is/2 predicate at runtime lets catch/3 report a precise
+// ISO type_error(evaluable, Functor/Arity). Keep the stored clause text intact.
+function deferArithmeticGoals(body) {
+  if (!/\bis\b/.test(body)) return body;
+  return splitTopLevelDelimiters(body, true).map(part => {
+    const goal = part.trim();
+    if (hasMatchingOuterParens(goal)) return '(' + deferArithmeticGoals(goal.slice(1, -1)) + ')';
+    const term = /^([A-Z_]\w*|-?\d+(?:\.\d+)?)\s+is\b\s*([\s\S]+)$/.exec(goal);
+    return term ? `call(is, ${term[1]}, (${term[2]}))` : part;
+  }).join('');
+}
+
 function normalizeClauseInputs(clauses) {
   if (!clauses) return [];
   if (typeof clauses === 'string') return [clauses];
@@ -565,6 +593,7 @@ function restoreStoredDiscoverySyntax(statement) {
 function analyzeClauses(clauses, extraQueryText = '') {
   const chunks = normalizeClauseInputs(clauses);
   const predicates = new Set(MANDATORY_PREDICATES);
+  const definedPredicates = new Set();
   const userDirectives = [];
   const userClauses = [];
 
@@ -585,13 +614,19 @@ function analyzeClauses(clauses, extraQueryText = '') {
       const ruleSplit = splitTopLevelOperator(bodyWithoutDot, ':-');
       if (ruleSplit) {
         const headInd = parseGoalIndicator(ruleSplit[0]);
-        if (headInd) predicates.add(headInd);
+        if (headInd) {
+          predicates.add(headInd);
+          definedPredicates.add(headInd);
+        }
         collectBodyIndicators(ruleSplit[1], predicates);
       } else {
         const factInd = parseGoalIndicator(bodyWithoutDot);
-        if (factInd) predicates.add(factInd);
+        if (factInd) {
+          predicates.add(factInd);
+          definedPredicates.add(factInd);
+        }
       }
-      userClauses.push(stmt);
+      userClauses.push(ruleSplit ? ruleSplit[0] + ':-' + deferArithmeticGoals(ruleSplit[1]) + '.' : stmt);
     }
   }
 
@@ -614,6 +649,7 @@ function analyzeClauses(clauses, extraQueryText = '') {
   return {
     program,
     predicates: orderedPreds,
+    definedPredicates,
     clauseCount: userClauses.length,
   };
 }
@@ -713,7 +749,7 @@ export async function initPrologEngine() {
       const scryer = await loadScryerRuntime();
       const createMachine = () => {
         const pl = new scryer.Prolog({concurrency: 'interrupt'});
-        pl.consultText(':- use_module(library(iso_ext)).', 'user');
+        pl.consultText(ENGINE_IMPORTS, 'user');
         return pl;
       };
       return {
@@ -754,7 +790,7 @@ function consultCleanly(runtime, program, predicates) {
     }
     runtime.activePredicates.clear();
   }
-  runtime.pl.consultText(':- use_module(library(iso_ext)).\n' + program, 'user');
+  runtime.pl.consultText(program, 'user');
   for (const ind of predicates) {
     runtime.activePredicates.add(ind);
   }
@@ -767,8 +803,13 @@ function withEngineLock(task) {
 }
 
 function runBoundedGoal(pl, goalBody, maxSolutions = 20, inferenceLimit = 12000) {
-  const limitVar = '__XiangliLimitStatus';
-  const wrappedGoal = `call_with_inference_limit((${goalBody}), ${inferenceLimit}, ${limitVar}).`;
+  let prefix = '__Xiangli';
+  while (goalBody.includes(prefix)) prefix += '_';
+  const limitVar = prefix + 'LimitStatus';
+  const errorVar = prefix + 'Exception';
+  // Catch ISO exceptions inside Prolog. Passing an uncaught exception across the
+  // WASM iterator boundary may mask it with a Rust borrow error on the next query.
+  const wrappedGoal = `catch(call_with_inference_limit((${deferArithmeticGoals(goalBody)}), ${inferenceLimit}, ${limitVar}), ${errorVar}, true).`;
   const solutions = [];
   let deterministic = false;
   let limitExceeded = false;
@@ -783,6 +824,7 @@ function runBoundedGoal(pl, goalBody, maxSolutions = 20, inferenceLimit = 12000)
         break;
       }
       const rawBindings = step.value?.bindings || {};
+      if (Object.hasOwn(rawBindings, errorVar)) throw Error(formatPrologTerm(rawBindings[errorVar]));
       const statusTerm = rawBindings[limitVar];
       const statusStr = formatPrologTerm(statusTerm);
       if (statusStr === 'inference_limit_exceeded') {
@@ -794,7 +836,7 @@ function runBoundedGoal(pl, goalBody, maxSolutions = 20, inferenceLimit = 12000)
       }
       const cleanRecord = {};
       for (const [k, v] of Object.entries(rawBindings)) {
-        if (k === limitVar) continue;
+        if (k === limitVar || k === errorVar) continue;
         cleanRecord[k] = formatPrologTerm(v);
       }
       solutions.push(cleanRecord);
@@ -829,7 +871,7 @@ function dedupeRecords(records) {
 export async function localVerifySymbolicState(clauses) {
   return withEngineLock(async () => {
     const t0 = nowMs();
-    const {program, predicates, clauseCount} = analyzeClauses(clauses);
+    const {program, predicates, definedPredicates, clauseCount} = analyzeClauses(clauses);
     let runtime;
     try {
       runtime = await initPrologEngine();
@@ -914,6 +956,9 @@ export async function localVerifySymbolicState(clauses) {
           reason: b.Why ?? '',
         })),
       );
+      const ruledOut = definedPredicates.has('case_rules_out/1')
+        ? [...new Set(check('case_rules_out(Cause)').solutions.map(row => row.Cause).filter(Boolean))]
+        : undefined;
 
       return {
         ok: true,
@@ -926,12 +971,15 @@ export async function localVerifySymbolicState(clauses) {
         verified,
         explainedPhenomena,
         anomalies,
+        ...(ruledOut ? {ruledOut} : {}),
       };
     } catch (err) {
-      try {
-        runtime.pl = runtime.createMachine();
-        runtime.activePredicates.clear();
-      } catch {}
+      if (stage === '加载符号子句' || isEngineTrap(err)) {
+        try {
+          runtime.pl = runtime.createMachine();
+          runtime.activePredicates.clear();
+        } catch {}
+      }
       return {
         ok: false,
         engine: SCRYER_ENGINE_NAME,
@@ -941,6 +989,8 @@ export async function localVerifySymbolicState(clauses) {
         explanations: [],
         predictions: [],
         verified: [],
+        failedQuery: stage === '加载符号子句' ? undefined : stage,
+        ...(isEngineTrap(err) ? {engineTrap: true} : {}),
         error: `${stage}：${describeEngineError(err)}`,
       };
     }
@@ -989,8 +1039,10 @@ export async function localRunPrologQuery(clauses, queryText, options = {}) {
       };
     }
 
+    let consulted = false;
     try {
       consultCleanly(runtime, program, predicates);
+      consulted = true;
       const {solutions, deterministic, limitExceeded} = runBoundedGoal(
         runtime.pl,
         cleanedQuery,
@@ -1015,15 +1067,18 @@ export async function localRunPrologQuery(clauses, queryText, options = {}) {
         elapsedMs: Number((nowMs() - t0).toFixed(2)),
       };
     } catch (err) {
-      try {
-        runtime.pl = runtime.createMachine();
-        runtime.activePredicates.clear();
-      } catch {}
+      if (!consulted || isEngineTrap(err)) {
+        try {
+          runtime.pl = runtime.createMachine();
+          runtime.activePredicates.clear();
+        } catch {}
+      }
       return {
         ok: false,
         engine: SCRYER_ENGINE_NAME,
         solutions: [],
         elapsedMs: Number((nowMs() - t0).toFixed(2)),
+        ...(isEngineTrap(err) ? {engineTrap: true} : {}),
         error: describeEngineError(err),
       };
     }
@@ -1037,12 +1092,12 @@ const TRAP_MESSAGE =
 
 export function isEngineTrap(err) {
   const msg = String(err?.message ?? err ?? '');
-  return err?.name === 'RuntimeError' || TRAP_PATTERN.test(msg);
+  return err?.name === 'RuntimeError' || (!/^error\(/.test(msg) && TRAP_PATTERN.test(msg));
 }
 
 function describeEngineError(err) {
   return isEngineTrap(err)
-    ? TRAP_MESSAGE
+    ? TRAP_MESSAGE + ' (' + String(err?.message || err).slice(0, 180) + ')'
     : formatPrologTerm(err?.term ?? err?.message ?? err);
 }
 
@@ -1092,11 +1147,13 @@ function failureResult(op, message, ms = 0) {
 function spawnWorker() {
   const w = new Worker(new URL('./prolog-worker.js', import.meta.url), {type: 'module'});
   w.onmessage = ({data}) => {
+    if (worker !== w) return;
     const entry = workerPending.get(data.id);
     if (!entry) return;
     workerPending.delete(data.id);
     clearTimeout(entry.timer);
     entry.resolve(data.error ? failureResult(entry.op, data.error) : data.res);
+    if (data.engineTrap || data.res?.engineTrap) restartWorker();
   };
   w.onerror = (event) => {
     event.preventDefault?.();
@@ -1119,6 +1176,16 @@ function killWorker() {
   worker = null;
 }
 
+// A trapped wasm instance can poison the next request even when a fresh Machine
+// is created in that instance. Other pending calls must move to the new worker.
+function restartWorker() {
+  killWorker();
+  for (const [id, entry] of workerPending) {
+    clearTimeout(entry.timer);
+    post(id, entry);
+  }
+}
+
 function runLocal(op, args) {
   return op === 'verify' ? localVerifySymbolicState(...args) : localRunPrologQuery(...args);
 }
@@ -1126,15 +1193,10 @@ function runLocal(op, args) {
 function post(id, entry) {
   entry.timer = setTimeout(() => {
     if (!workerPending.delete(id)) return;
-    killWorker();
+    restartWorker();
     entry.resolve(
       failureResult(entry.op, `推理超过 ${WORKER_TIMEOUT_MS / 1000} 秒未返回，已终止并重置推理核。请缩小查询范围。`),
     );
-    // Re-issue the other queued calls on a fresh worker.
-    for (const [otherId, other] of [...workerPending]) {
-      clearTimeout(other.timer);
-      post(otherId, other);
-    }
   }, WORKER_TIMEOUT_MS);
   worker ??= spawnWorker();
   worker.postMessage({id, op: entry.op, args: entry.args});
