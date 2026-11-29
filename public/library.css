@@ -1,0 +1,17 @@
+.source-library{max-width:min(620px,94vw);max-height:86dvh;overflow:auto}
+.source-library p,.source-library small{color:#58675f;line-height:1.55}
+.source-library input:not([type=checkbox]):not([type=file]),.source-library textarea,.work-dialog input[readonly]{display:block;width:100%;padding:.6rem;border:1px solid #c9d4cb;border-radius:5px;margin:.5rem 0}
+.source-library .source-actions{display:flex;gap:8px;margin:.65rem 0}
+.source-list{max-height:29dvh;overflow:auto;border-block:1px solid #dce4df;margin:.5rem 0}
+.source-list label{display:flex;align-items:center;gap:.65rem;padding:.45rem;border-bottom:1px solid #edf0ee;cursor:pointer}
+.source-list label span{overflow-wrap:anywhere;flex:1}
+.source-status:not(:empty){white-space:pre-wrap;overflow-wrap:anywhere}
+body[data-screen=start] #attachStart{width:auto;font-size:14px;padding:0 9px}
+.shared-page{display:block;overflow:auto;height:auto;min-height:100dvh;background:#f5f6f2;color:#162b23}
+.shared-page main{max-width:1050px;margin:0 auto;padding:clamp(16px,4vw,48px)}
+.shared-page nav{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #cbd5cd;padding-bottom:16px}
+.shared-page a{color:#165c4d}.shared-page h1{font-size:clamp(22px,3.5vw,36px);line-height:1.35}
+.shared-page #guide,.shared-page #basis p{line-height:1.65}
+.shared-page #tree,.shared-page #basis{background:#fff;border:1px solid #d8dfd9;padding:14px;border-radius:10px;margin-block:14px}
+.shared-page #basis h3{font-size:15px}.shared-page #basis p{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:680px){.shared-page .cb-tree-layout{display:block}.shared-page .cb-tree-insight{margin-top:12px}.project-actions{flex-wrap:wrap}}

@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {sharedTrees} from './shared-trees.mjs';
 import {api} from './api.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 try {
@@ -106,7 +107,7 @@ export function createAppServer() {
           headers,
           ...(['POST', 'PUT'].includes(req.method) ? {body: req, duplex: 'half'} : {}),
         });
-        const result = await api(
+        const result = /^\/api\/trees(?:\/|$)/.test(u.pathname) ? await sharedTrees(w) : await api(
           w,
           {...process.env, LOCAL_RUNTIME: true},
           {waitUntil: (promise) => promise.catch(() => {})},

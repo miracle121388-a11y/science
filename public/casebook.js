@@ -1125,3 +1125,8 @@ export function mountCasebook(host, options) {
     },
   };
 }
+
+export function renderSharedTree(panel, states, selected, choose, memory) {
+  panel.replaceChildren();
+  renderBranchTree(panel, states, hierarchy(states), selected, choose, memory, null, [], false);
+}

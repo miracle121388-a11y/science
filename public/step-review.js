@@ -119,8 +119,9 @@ export function renderStepReview(state, entry, states, actions) {
   const primary = button(v.action.label, execute, 'primary-btn');
   primary.disabled = actions.busy;
   next.append(primary);
+  if(v.action.kind==='evidence' && actions.library && !actions.busy)next.append(button('用已有资料复核',actions.library,'step-link'));
   if (actions.compare && v.action.kind === 'evidence' && !actions.busy)
-    next.append(button('先对照另一种解释', actions.compare, 'step-link'));
+    next.append(button('暂无资料，先对照另一种解释', actions.compare, 'step-link'));
   if (v.children.length > 1)
     for (const child of v.children.slice(1))
       next.append(button(child.id + ' · ' + child.title, () => actions.select(child), 'step-link'));
@@ -134,6 +135,8 @@ export function renderStepReview(state, entry, states, actions) {
   more.append(el('summary', '研究依据与其他操作'));
   if (state.build?.question) more.append(el('h4', '研究问题'), el('p', state.build.question));
   if (state.build?.hypothesis) more.append(el('h4', '待检验解释'), el('p', state.build.hypothesis));
+  const names=entry?.sourceNames || state.build?.sourceNames;
+  if(names?.length)more.append(el('h4','本步分析来源'),el('p',names.join('、')));
   if (v.criterion) more.append(el('h4', '原定判据'), el('p', v.criterion));
   if (entry?.result?.limits?.[0])
     more.append(el('h4', '结论边界'), el('p', entry.result.limits[0]));

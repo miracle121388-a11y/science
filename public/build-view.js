@@ -16,7 +16,7 @@ function field(key, label, hint, value, onInput, multiline = true) {
 export function renderBuild(
   host,
   draft,
-  {pending, error, onChange, onNext, onBack, onSubmit, onSuggest, onChoose, onCancel},
+  {pending, hasSources, error, loadSources, onChange, onNext, onBack, onSubmit, onSuggest, onChoose, onCancel},
 ) {
   const focused = document.activeElement;
   const fieldName = host.contains(focused) ? focused.name : null;
@@ -26,7 +26,7 @@ export function renderBuild(
     running = step === 'running',
     ordinal = first ? 0 : running ? 2 : 1;
   const steps = el('ol', null, 'build-stepper');
-  steps.setAttribute('aria-label', '案例搭建进度');
+  steps.setAttribute('aria-label', '研究进度');
   ['明确现象', '提出假说', '检验解释'].forEach((name, i) => {
     const li = el('li', name);
     if (i === ordinal) li.setAttribute('aria-current', 'step');
@@ -47,6 +47,7 @@ export function renderBuild(
   } else if (first) {
     card.append(
       el('h2', '确认要解释的现象'),
+      el('p','只有一句观察也可以继续。下一步会给出可选解释，由你决定先检验哪一种。','build-note'),
       field(
         'question',
         '你要解释或预测什么？',
@@ -62,10 +63,14 @@ export function renderBuild(
         onChange,
       ),
     );
+    if(loadSources)card.append(button('从资料库补充已知条件',loadSources,'step-link'));
     if (pending) card.append(el('p', '象理正在根据问题和资料整理草案…', 'build-note'));
-    actions.append(button('下一步：提出假说', onNext, 'build-primary'));
+    const next=button('下一步：提出假说',onNext,'build-primary');
+    next.disabled=hasSources && pending;
+    actions.append(next);
   } else {
     card.append(el('h2', '先检验哪一种解释？'), el('p', draft.question, 'build-note'));
+    card.append(el('p','选一条路线，读一下判据，然后确认检验方案。其他解释可以在树上另开分支比较。','build-note'));
     const routes = draft.routes || [];
     if (routes.length > 1) {
       const options = el('div', null, 'build-routes');
@@ -105,6 +110,9 @@ export function renderBuild(
     card.append(msg);
   }
   if (onCancel && !running) actions.append(button('回到原状态', onCancel, 'build-back'));
+  if(draft.sourceNames?.length) {
+    const used=el('details');used.append(el('summary','拟定方案时使用的 '+draft.sourceNames.length+' 份资料'),el('p',draft.sourceNames.join('、')));card.append(used);
+  }
   card.append(actions);
   host.replaceChildren(steps, card);
   if (fieldName) {

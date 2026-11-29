@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="/casebook.css" />
     <link rel="stylesheet" href="/dag-view.css" />
     <link rel="stylesheet" href="/workbench.css" />
+    <link rel="stylesheet" href="/library.css" />
   </head>
   <body data-screen="start">
     <header class="mast">
@@ -97,6 +98,7 @@
               <span id="sessionTitle" class="project-state-tag">新建研究</span>
             </div>
             <div class="project-actions">
+              <button type="button" id="shareTree" hidden>分享推演树</button>
               <button type="button" id="forkStateBtn" class="fork-state-btn" hidden></button>
               <button data-toggle="files" class="file-toggle">
                 <i data-icon="folder"></i>研究资料<span id="fileCount"
@@ -107,11 +109,11 @@
           <div class="agent-stream">
             <section id="homeIntro" aria-labelledby="homeTitle">
               <h1 id="homeTitle">
-                <span class="title-clause">你提出科学问题，</span
-                ><span class="title-clause">象理完成建模与证伪。</span>
+                <span class="title-clause">从一个现象，</span
+                ><span class="title-clause">开始你的研究。</span>
               </h1>
               <p class="home-sub">
-                将科学问题转化为可检验的假设、数值模型与知识网络。
+                写下你观察到了什么，或先载入已有资料。象理会拟出候选解释，你选一条检验；每一步的依据都保存在推演树中。
               </p>
             </section>
             <section id="buildHost" aria-label="搭建研究"></section>
@@ -141,8 +143,8 @@
               <section id="discoveryEvidence" aria-label="实验与推演工具" hidden></section>
               <div id="startFiles" aria-live="polite"></div>
               <div class="composer-tools">
-                <button type="button" id="attachStart" aria-label="添加研究资料">
-                  <i data-icon="clip"></i>添加资料
+                <button type="button" id="attachStart" aria-label="批量导入知识库">
+                  <i data-icon="clip"></i>批量导入知识库
                 </button>
                 <button type="button" id="taskMenu" class="composer-tool-btn">
                   <i data-icon="wand"></i>研究工具
@@ -298,6 +300,7 @@
             <i data-icon="close"></i>
           </button>
         </div>
+        <button type="button" id="openLibrary">从我的资料库载入</button>
         <div class="upload-row">
           <label for="fileInput" class="upload"
             ><i data-icon="clip"></i>添加文件</label

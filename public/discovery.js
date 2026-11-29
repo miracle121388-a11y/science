@@ -262,7 +262,7 @@ export function appendState(session, referenceStates, info, entry) {
 }
 export function confirmKnown(session, referenceStates) {
   const d = session.build,
-    key = JSON.stringify([d.parent, d.question, d.known]);
+    key = JSON.stringify([d.parent, d.question, d.known, d.sourceNames||[]]);
   if (d.knownKey === key && d.knownState) return d.knownState;
   const base = statesOf(session, referenceStates).find((st) => st.id === d.parent);
   d.draftId ||= crypto.randomUUID();
@@ -272,7 +272,7 @@ export function confirmKnown(session, referenceStates) {
     title: '明确问题与已知条件',
     graph,
     assessment: d.known || '尚未提供独立观测资料。',
-    build: {question: d.question, known: d.known, hypothesis: '', criterion: ''},
+    build: {question: d.question, known: d.known, sourceNames:d.sourceNames||[], hypothesis: '', criterion: ''},
   });
   d.knownKey = key;
   d.knownState = state.id;
@@ -285,6 +285,7 @@ export function startVersions(session, referenceStates) {
   const build = {
     question: d.question,
     known: d.known,
+    sourceNames: d.sourceNames||[],
     hypothesis: d.hypothesis,
     criterion: d.criterion,
     targetLabel: d.edited.question ? '' : d.targetLabel,

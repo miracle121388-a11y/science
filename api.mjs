@@ -165,7 +165,7 @@ export async function api(request, env, ctx) {
       });
     }
     const plan = b.phase === 'plan',
-      formal = discovery ? discoveryGuide + '\n若提供 numericalModel，' + numericalSpec : outline
+      formal = b.phase === 'starter' ? '根据选中资料的实际内容提出一个能着手检验的具体研究问题。返回 {question:一句中文问题}。包含资料中出现的观测或变量。资料只提供研究背景时，提出要补哪种观测的问题，不能编造已有观测或结论。' : discovery ? discoveryGuide + '\n若提供 numericalModel，' + numericalSpec : outline
         ? '根据问题起草可编辑研究路线。返回 {targetLabel,known,routes:[{label,hypothesis,criterion,need,baseline?,variant?}]}。targetLabel 是 4–12 字观测名称，保留关键量；known 只列提问或附件中明确给出的独立条件，每行一条，不复述目标现象，不把缺少的资料写成已知条件，只有现象时留空。对原因未定的现象给两条机制不同且可区分的路线；确定性计算题只给一条。label 使用假说原文中最具体的机制名称，通俗、准确，最多 12 字。hypothesis 简述解释；criterion 用白话讲如何对照、什么结果支持它、什么结果削弱它，不编造阈值。若比较基线与新增机制，写明两模型、控制条件及在哪个模型中预期偏差更小；比较两个预测模型时额外给 baseline 与 variant，两者各写一句模型由哪些成分组成。baseline 只含参照机制，variant 才加入候选机制。此时 criterion 只写比对的可观测量与支持或削弱的结果。用独立观测检验预测，核对方向。need 是需要补充的具体原始观测或数据；输入足以检验时留空。每字段至多 100 字；保持假说为待检验，不因联想到历史事件就写成发现。'
         : plan
           ? '仅制定计划，等待用户批准。返回 {title,steps:[字符串],criteria:[字符串],assumptions:[字符串]}。每项验收标准要具体，可判断。不得擅自放宽用户指定的精度或目标；浮点采样用与舍入误差匹配的容差。'
@@ -300,6 +300,10 @@ export async function api(request, env, ctx) {
       throw Error('模型连续两次未返回完整的结构化结果，请重新生成。');
     }
     let out = await generateObject();
+    if (b.phase === 'starter') {
+      if (typeof out.question !== 'string' || !out.question.trim()) throw Error('未得到研究问题，请重试。');
+      return reply({question:out.question.trim().slice(0,1200),provider:model});
+    }
     if (discovery) {
       try {
         return reply({

@@ -35,6 +35,9 @@ import {atlas, fresh, takeContext, graphEditor, focusGraphNode, ensureKnowledgeO
 import {job, library, cloudUI} from './workspace.js';
 import {loadSessions, saveSession} from './db.js';
 import {el, button, dialog, notify, download} from './ui.js';
+import {researchContext} from './library-context.js';
+import {openSourceLibrary} from './source-library.js';
+import {shareResearch} from './share.js';
 import {material} from './materials.js';
 import {resultView, exportEntry} from './results.js';
 import {examples} from './examples.js';
@@ -358,6 +361,7 @@ function renderReview(s) {
   card.replaceChildren(
     renderStepReview(state, entry, states, {
       busy: busy.has(s.id),
+      library: () => libraryForStudy(s,state),
       select: choose,
       graph: showGraph,
       branch: () => branchFrom(s, state),
@@ -379,7 +383,7 @@ function renderReview(s) {
       repair: (why) => submit('请针对这项计算错误制定修正计划，保留原验收条件。' + why, 'plan'),
       addEvidence: (source, note) => {
         if (here() !== s || stateOf(s)?.id !== state.id || busy.has(s.id)) return false;
-        if (s.files.length >= 12) {
+        if (s.files.filter(f=>!f.library).length >= 12) {
           notify('研究资料已满，请先在资料栏移除一份。');
           return false;
         }
@@ -416,6 +420,7 @@ function render() {
   const screen = page(s);
   document.body.dataset.screen = screen;
   document.body.classList.toggle('in-session', !!messages.length || busy.has(active));
+  $('#shareTree').hidden = !s || !!s.reference || !allStates(s).length || busy.has(s.id) || !!s.build;
   $('#status').textContent = busy.has(active)
     ? '研究中'
     : messages.some((m) => m.result)
@@ -635,7 +640,22 @@ function render() {
               }
               persist(s);
               filePanel(s);
-              atlas(s, persist, stateOf(s), showSymbolNode);
+              if(screen === 'start' && s?.files.length) {
+    $('#startFiles').append(button('根据资料拟一个研究问题',async event=>{
+      const control=event.currentTarget;
+      control.disabled=true;control.textContent='正在阅读资料…';
+      const before=$('#prompt').value;
+      const sources=researchContext(s.files,before);
+      try {
+        const {question}=await request('/api/research',{phase:'starter',prompt:before||'请从资料中拟一个可检验的问题',
+          files:sources.map(({name,text})=>({name,text})),images:sources.filter(f=>f.data).map(f=>f.data)});
+        if(here()!==s || page(s)!=='start' || !control.isConnected)return;
+        if($('#prompt').value!==before)return notify('输入已更新，保留你的问题。');
+        $('#prompt').value=question;s.draft=question;await persist(s);syncPromptHeight();$('#prompt').focus();
+      }catch(e){notify(e.message);}finally{control.disabled=false;control.textContent='根据资料拟一个研究问题';}
+    },'step-link'));
+  }
+  atlas(s, persist, stateOf(s), showSymbolNode);
               drawCasebook(s);
             }),
           );
@@ -714,7 +734,8 @@ function render() {
     : [];
   $('#startFiles').replaceChildren(
     ...stagedChips,
-    ...(s?.files || []).map((f) => button(f.name, () => preview(s, f), 'mini')),
+    ...(s?.files || []).slice(0,3).map((f) => button(f.name, () => preview(s, f), 'mini')),
+    ...(s?.files?.length > 3 ? [button('查看全部 '+s.files.length+' 份资料',()=>libraryForStudy(s),'mini')] : []),
   );
   atlas(s, persist, stateOf(s), showSymbolNode);
   if (screen === 'build') drawDraft(s);
@@ -942,6 +963,7 @@ async function suggest(s, force = false) {
     criterion: d.criterion,
   };
   const revision = {...d.edited};
+  const sources = researchContext(s.files.filter(f=>!f.reviewState),d.question+' '+d.known);
   d.error = '';
   if (here() === s) render();
   try {
@@ -954,19 +976,20 @@ async function suggest(s, force = false) {
         criterion: d.criterion,
         parent: stateOf(s)?.assessment,
       },
-      files: s.files.map((f) => ({name: f.name, text: f.text})),
-      images: s.files
+      files: sources.map((f) => ({name: f.name, text: f.text})),
+      images: sources
         .filter((f) => f.data)
         .slice(0, 2)
         .map((f) => f.data),
     });
-    if (s.build !== d || d.step === 'running' || snapshot.question !== d.question) return;
+    if (outlines.get(s.id) !== serial || s.build !== d || d.step === 'running' || snapshot.question !== d.question) return;
     const proposal = resp.outline;
     if (force) {
       for (const field of ['known', 'hypothesis', 'criterion'])
         if (d[field] === snapshot[field] && !revision[field]) d[field] = '';
     }
     applySuggestions(d, proposal);
+    d.sourceNames = sources.map(f=>f.name);
     if (force && Object.keys(revision).length > 0)
       d.suggestion = Object.fromEntries(
         ['known', 'hypothesis', 'criterion'].map((k) => [k, proposal[k]]),
@@ -989,7 +1012,9 @@ async function suggest(s, force = false) {
 function drawDraft(s) {
   const d = s.build;
   renderBuild($('#buildHost'), d, {
+    hasSources:!!s.files.length,
     pending: outlines.has(s.id),
+    loadSources: () => libraryForStudy(s),
     error: d.error,
     onChange: (k, v) => {
       if (k === 'question' && d.question !== v) {
@@ -1196,9 +1221,9 @@ async function run(s, opts, retry) {
         pending.push(st.parent, ...(st.compared || []));
       }
     }
-    const files = s.files.filter(f =>
+    const files = researchContext(s.files.filter(f =>
       !f.reviewState || f.id === opts.context?.evidenceId || pathIds.has(f.reviewState)
-    ).slice(-12);
+    ), (opts.context?.summary?.question || s.title) + ' ' + opts.prompt, opts.context?.evidenceId);
     const pics = files.filter(f => f.data);
     if (pics.length > 2) throw Error('每次模型请求最多分析两张图像，请移除其余图像后重试。');
     const scopedMessages = pathIds.size ? allStates(s).filter(st => pathIds.has(st.id) && st.entryId)
@@ -1226,6 +1251,7 @@ async function run(s, opts, retry) {
       entryId: crypto.randomUUID(),
       role: 'assistant',
       ...response,
+      sourceNames: opts.phase === 'discovery' ? [] : files.map(f=>f.name),
       approvedPlan: opts.approvedPlan,
       parentId: opts.parentId,
       context: opts.context,
@@ -1748,7 +1774,35 @@ for (const card of document.querySelectorAll('[data-showcase]')) {
     }
   });
 }
-$('#attachStart').onclick = () => $('#fileInput').click();
+function libraryForStudy(session, reviewState, initial = []) {
+  const target = session || here() || create();
+  return openSourceLibrary({attached:target.files, review:!!reviewState, initial, onApply:async selected=>{
+    if (here() !== target || busy.has(target.id)) throw Error('请回到原研究，等待本次运行结束后再载入。');
+    target.files=[...target.files.filter(f=>!f.library),...selected];
+    target.draft=$('#prompt').value;
+    if (!target.build && page(target)==='start' && selected.length) target.title=target.draft.trim().slice(0,40)||selected[0].name;
+    await persist(target);
+    if (reviewState) {
+      submit('根据本次载入的资料，按原定判据复核「'+reviewState.title+'」。标明支持、削弱或仍缺少哪些证据，引用来源。','run',{evidenceSource:'已选研究资料'});
+    } else if(target.build){
+      const draft=target.build;
+      outlines.delete(target.id);
+      for(const k of ['known','hypothesis','criterion']) if(!draft.edited[k])draft[k]='';
+      delete draft.routes; delete draft.sourceNames;
+      render(); suggest(target,true);
+    } else {
+      render();
+      if(page(target)==='start') {
+        $('#prompt').placeholder='已载入资料。你希望用这些资料解释什么现象，或核对哪项结论？';
+        $('#prompt').focus();
+      }
+      notify('已载入 '+selected.length+' 份知识库资料。');
+    }
+  }});
+}
+$('#shareTree').onclick = () => { const s=here(); if(s)shareResearch(s,allStates(s)); };
+$('#attachStart').onclick = () => isDiscovery(here()) ? $('#fileInput').click() : libraryForStudy(here());
+$('#openLibrary').onclick = () => libraryForStudy(here());
 $('#examples').onclick = () => {
   const d = dialog('科学示例库');
   const logic = {
@@ -1790,7 +1844,7 @@ async function addFiles(list) {
   if (!list.length) return;
   const s = here() || create();
   for (const file of list) {
-    if (s.files.length >= 12) {
+    if (s.files.filter(f=>!f.library).length >= 12) {
       notify('每个会话最多添加 12 份资料');
       break;
     }
@@ -1818,7 +1872,8 @@ document.addEventListener('dragover', (e) => {
 document.addEventListener('drop', (e) => {
   if (e.dataTransfer?.files.length) {
     e.preventDefault();
-    addFiles([...e.dataTransfer.files]);
+    if (page(here()) === 'start') libraryForStudy(here(),null,[...e.dataTransfer.files]);
+    else addFiles([...e.dataTransfer.files]);
   }
 });
 async function searchDialog() {
@@ -1862,7 +1917,7 @@ async function searchDialog() {
         row.append(
           button('加入资料', () => {
             const s = here() || create();
-            if (s.files.length >= 12) return notify('会话资料已满');
+            if (s.files.filter(f=>!f.library).length >= 12) return notify('会话资料已满');
             const name = p.doi.replaceAll('/', '_') + '.txt';
             if (!s.files.some((f) => f.name === name))
               s.files.push({
