@@ -1,6 +1,7 @@
 import {editGraph} from './graph-edit.js';
 import {mountGraph} from './dag-view.js';
 import {graphFromResult} from './graph-core.js';
+import {prologChips} from './rich.js';
 import {el, button, dialog} from './ui.js';
 let view,
   activeGraph,
@@ -184,10 +185,11 @@ function inspect(node, showBasis) {
     d.append(el('h4', '相邻关系'));
     const names = new Map(activeGraph.nodes.map((n) => [n.id, n.label]));
     const list = el('ul');
-    for (const e of edges)
-      list.append(
-        el('li', names.get(e.from) + ' → ' + names.get(e.to) + (e.label ? ' · ' + e.label : '')),
-      );
+    for (const e of edges) {
+      const li = el('li');
+      li.append(prologChips(names.get(e.from) + ' → ' + names.get(e.to) + (e.label ? ' · ' + e.label : '')));
+      list.append(li);
+    }
     d.append(list);
   }
   d.append(

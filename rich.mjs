@@ -2,6 +2,27 @@ import {marked} from 'marked';
 import DOMPurify from 'dompurify';
 import katex from 'katex';
 export {unzipSync, strFromU8, zipSync} from 'fflate';
+
+// Prolog 令牌：谓词调用（含一层嵌套）与 functor/arity 形式
+const PROLOG_PATTERN =
+  /\b[a-z][a-z0-9_]{2,}\((?:[^()]|\([^()]*\))*\)|\b[a-z][a-z0-9_]{2,}\/\d[\d.]*/g;
+
+// 把文本拆成「普通文本 + Prolog code chip」的片段，供对话渲染与弹窗列表复用
+export function prologChips(text) {
+  const frag = document.createDocumentFragment();
+  const source = String(text || '');
+  let start = 0;
+  for (const m of source.matchAll(PROLOG_PATTERN)) {
+    if (m.index > start) frag.append(source.slice(start, m.index));
+    const code = document.createElement('code');
+    code.className = 'ns-prolog-code';
+    code.textContent = m[0];
+    frag.append(code);
+    start = m.index + m[0].length;
+  }
+  if (start < source.length) frag.append(source.slice(start));
+  return frag;
+}
 export function renderText(target, source) {
   const formulas = [];
   const key = crypto.randomUUID().replaceAll('-', '');
@@ -69,6 +90,18 @@ export function renderText(target, source) {
       start = m.index + m[0].length;
     }
     n.replaceWith(...list, text.slice(start));
+  }
+  // Prolog 令牌：正文里的谓词调用与 functor/arity 自动包成代码样式，区别于普通文本
+  const isRichNode = (node) =>
+    Boolean(node.parentElement?.closest('code, pre, math, .formula, .katex'));
+  const prologNodes = [];
+  const prologWalker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => (isRichNode(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  while (prologWalker.nextNode()) prologNodes.push(prologWalker.currentNode);
+  for (const n of prologNodes) {
+    const frag = prologChips(n.textContent);
+    if (frag.querySelector('code')) n.replaceWith(frag);
   }
   for (const a of fragment.querySelectorAll('a')) {
     if (!/^https?:\/\//i.test(a.getAttribute('href') || '')) a.removeAttribute('href');
