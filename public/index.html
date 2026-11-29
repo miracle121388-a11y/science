@@ -118,6 +118,8 @@
             <section id="recordSpace" aria-label="研究记录">
               <div id="discoveryBrief"></div>
               <section id="caseAssessment" aria-label="推演评估"></section>
+              <section id="stepReview" aria-label="当前研究步骤" hidden></section>
+              <button type="button" id="toggleRecord" aria-expanded="false" aria-controls="messages" hidden>展开研究记录</button>
               <div id="messages" role="log" aria-live="polite"></div>
             </section>
           </div>
@@ -263,6 +265,7 @@
           <section id="graphSpace" aria-labelledby="graphTitle">
             <header class="pane-heading graph-heading">
               <h2 id="graphTitle">知识网络</h2>
+              <button type="button" id="toggleStepGraph" aria-controls="graphHost" aria-expanded="false" hidden>展开网络</button>
               <span id="graphSelection" class="dag-selection"></span>
               <div class="graph-actions">
                 <button type="button" id="graphReset" class="dag-tool" aria-label="重置图谱布局" title="重置布局" disabled>

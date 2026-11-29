@@ -222,9 +222,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
         ? '初始观测'
         : s.compared?.length
           ? '两种解释对照'
-          : s.entryId && s.build?.routes?.[s.build.choice]?.label
-            ? s.build.routes[s.build.choice].label + '检验'
-            : title.replace(/^检验「(.*)」$/, '$1').replace(/^子假说[：:]\s*/, '');
+          : title.replace(/^检验「(.*)」$/, '$1').replace(/^子假说[：:]\s*/, '');
     b.title = code + ' · ' + title + (Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
     b.setAttribute('aria-label', b.title);
     b.style.left = x(i) / 10 + '%';
@@ -240,6 +238,9 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
   if (walk.length) legend.append(el('span', 'cb-key-guide', '导览主线'));
   if (comparisons.some((c) => c.length)) legend.append(el('span', 'cb-key-merge', '对照来源'));
   frame.setAttribute('aria-label', '推演状态和分支');
+  if (compact && states.some(s => s.build?.question) && !walk.length) {
+    chart.append(el('p', 'cb-tree-help', '点节点可回看当时的判断；从旧节点继续，可以比较不同解释。'));
+  }
   frame.append(canvas);
   chart.append(frame);
   if (!compact) chart.append(legend);

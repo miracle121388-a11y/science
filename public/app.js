@@ -1,3 +1,4 @@
+import {renderStepReview} from './step-review.js';
 import {renderBuild} from './build-view.js';
 import {
   newDraft,
@@ -150,7 +151,7 @@ async function select(s) {
   render();
   syncPromptHeight();
   const stream = $('.agent-stream');
-  stream.scrollTop = s?.messages.length ? stream.scrollHeight : 0;
+  stream.scrollTop = !personalReview(s) && s?.messages.length ? stream.scrollHeight : 0;
   if (
     s?.build &&
     ['known', 'hypothesis'].includes(s.build.step) &&
@@ -302,6 +303,111 @@ async function preview(s, f) {
       }
     } catch {}
   }
+}
+// Keep navigation local to the open workspace, including projects created by older releases.
+const reviewViews = new WeakMap();
+function reviewView(session) {
+  if (!reviewViews.has(session)) reviewViews.set(session, {record: false, graph: false});
+  return reviewViews.get(session);
+}
+function personalReview(s) {
+  return s && !s.build && !isDiscovery(s) && !s.reference && !s.caseSource && stateOf(s);
+}
+function renderReview(s) {
+  const state = personalReview(s);
+  const card = $('#stepReview'),
+    toggle = $('#toggleRecord'),
+    map = $('#toggleStepGraph');
+  document.body.classList.toggle('personal-review', !!state);
+  card.hidden = toggle.hidden = map.hidden = !state;
+  $('#messages').hidden = false;
+  if (!state) return;
+  const view = reviewView(s),
+    states = allStates(s);
+  const entry = s.messages.find((m) => m.entryId && m.entryId === state.entryId);
+  const latest = s.messages.at(-1);
+  const needsAttention = latest?.error || (latest?.plan && !latest.approved && !latest.superseded);
+  function displayRecord(open) {
+    $('#messages').hidden = !open;
+    toggle.textContent = open ? '收起研究记录' : '展开完整研究记录';
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+  displayRecord(view.record || !!needsAttention);
+  toggle.onclick = () => {
+    view.record = $('#messages').hidden;
+    displayRecord(view.record);
+  };
+  function displayGraph(open) {
+    view.graph = open;
+    document.body.classList.toggle('step-graph-open', open);
+    map.textContent = open ? '收起网络' : '展开网络';
+    map.setAttribute('aria-expanded', String(open));
+    if (open) requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+  displayGraph(view.graph);
+  map.onclick = () => displayGraph(!view.graph);
+  const b = state.build;
+  const compare =
+    state.entryId && b?.routes?.length > 1 && states.some((x) => x.id === b.knownState);
+  const choose = (item) => {
+    s.selectedState = item.id;
+    render();
+    persist(s);
+    scrollToAgentStart();
+  };
+  card.replaceChildren(
+    renderStepReview(state, entry, states, {
+      busy: busy.has(s.id),
+      select: choose,
+      graph: showGraph,
+      branch: () => branchFrom(s, state),
+      compare: compare
+        ? async () => {
+            const combined = states.findLast((x) => x.compared?.includes(state.id));
+            if (combined) return choose(combined);
+            s.build = comparisonDraft(b, state.id);
+            await persist(s);
+            render();
+            scrollToAgentStart();
+          }
+        : null,
+      report: () => {
+        view.record = true;
+        displayRecord(true);
+        document.getElementById('turn-' + entry?.entryId)?.scrollIntoView({block: 'start'});
+      },
+      repair: (why) => submit('请针对这项计算错误制定修正计划，保留原验收条件。' + why, 'plan'),
+      addEvidence: (source, note) => {
+        if (here() !== s || stateOf(s)?.id !== state.id || busy.has(s.id)) return false;
+        if (s.files.length >= 12) {
+          notify('研究资料已满，请先在资料栏移除一份。');
+          return false;
+        }
+        const name = state.id + '-' + source + '.txt';
+        s.files.push({
+          id: crypto.randomUUID(),
+          name,
+          text: note,
+          reviewState: state.id,
+          size: new Blob([note]).size,
+        });
+        submit(
+          '复核 ' +
+            state.id +
+            '「' +
+            state.title +
+            '」。新资料《' +
+            name +
+            '》：' +
+            note +
+            '\n使用原定判据核对，指出支持或削弱当前解释的证据、仍缺什么。保留资料中对模拟或实测的标注。',
+          'run',
+          {evidenceSource: source},
+        );
+        return true;
+      },
+    }),
+  );
 }
 function render() {
   const s = here();
@@ -584,6 +690,7 @@ function render() {
     }
     root.append(task);
   }
+  renderReview(s);
   filePanel(s);
   const stagedChips = live
     ? (s?.stagedEvidence || []).map((ev) => {
@@ -653,6 +760,7 @@ async function forkStateToWorkbench(sourceSession, targetState) {
   notify(`已从状态 ${targetState.id} 创建交互式推演项目`);
 }
 function showGraph() {
+  if (personalReview(here()) && !reviewView(here()).graph) $('#toggleStepGraph').click();
   ensureKnowledgeOpen();
   $('#graphSpace').scrollIntoView({block: 'nearest'});
 }
@@ -747,13 +855,15 @@ function drawCasebook(s) {
     } else if (panel === 'graph') {
       if (focusId) focusGraphNode(focusId, false);
       else showGraph();
+    } else if (personalReview(s)) {
+      scrollToAgentStart();
     } else if (matchMedia('(min-width: 1024px)').matches) {
       replayHost.querySelector('[aria-current="step"]').scrollIntoView({block: 'nearest'});
     }
   };
   const live = isDiscovery(s);
-  replayHost.hidden = live;
-  const assessmentHost = live ? replayHost : renderCaseReplay(replayHost, {
+  replayHost.hidden = live || !!personalReview(s);
+  const assessmentHost = replayHost.hidden ? replayHost : renderCaseReplay(replayHost, {
     states,
     selected,
     notes: isPluto ? notes : {},
@@ -1070,15 +1180,27 @@ async function run(s, opts, retry) {
   s.pending = opts;
   await persist(s);
   render();
-  if (active === s.id && !guidedRuns.has(s)) $('.agent-stream').scrollTop = $('.agent-stream').scrollHeight;
+  if (active === s.id && !guidedRuns.has(s) && !personalReview(s)) $('.agent-stream').scrollTop = $('.agent-stream').scrollHeight;
   let completed;
   try {
-    const files = s.files.slice(-12),
-      pics = files.filter((f) => f.data);
+
+    const pathIds = new Set();
+    if (!isDiscovery(s) && !s.reference && opts.parentId) {
+      const byState = new Map(allStates(s).map(st => [st.id, st]));
+      for (let st = byState.get(opts.parentId); st && !pathIds.has(st.id); st = byState.get(st.parent))
+        pathIds.add(st.id);
+    }
+    const files = s.files.filter(f => !f.reviewState || pathIds.has(f.reviewState) || f.reviewState === opts.parentId).slice(-12);
+    const pics = files.filter(f => f.data);
     if (pics.length > 2) throw Error('每次模型请求最多分析两张图像，请移除其余图像后重试。');
+    const scopedMessages = pathIds.size ? allStates(s).filter(st => pathIds.has(st.id) && st.entryId)
+      .flatMap(st => {
+        const message = s.messages.find(m => m.entryId === st.entryId);
+        return message ? [{role:'user', content:message.prompt}, message] : [];
+      }) : s.messages;
     const history = opts.phase === 'discovery'
       ? discoveryHistory(s, opts.parentId)
-      : s.messages.map((m) => ({
+      : scopedMessages.map((m) => ({
           role: m.role,
           content: m.content || JSON.stringify(m.result || m.plan || ''),
         }));
@@ -1181,7 +1303,8 @@ async function run(s, opts, retry) {
     if (active === s.id) {
       render();
       const last = $('#messages').lastElementChild;
-      if (page(s) === 'active') {
+      if (personalReview(s) && completed?.result) scrollToAgentStart();
+      else if (page(s) === 'active') {
         if (!guidedRuns.has(s) && (opts.phase !== 'discovery' || !completed || completed.stateId === s.selectedState))
           last?.scrollIntoView({block: 'start'});
       } else scrollToAgentStart();
@@ -1437,7 +1560,7 @@ function submitDiscovery(session, text, agentStep = null, actionEvidence) {
     },
   });
 }
-function submit(text, phase) {
+function submit(text, phase, extraContext) {
   text = text.trim();
   if (!text) {
     $('#prompt').focus();
@@ -1460,6 +1583,7 @@ function submit(text, phase) {
             state: parent.id,
             assessment: parent.assessment,
             subject: s.title,
+            ...extraContext,
             summary: parent.build,
             knowledge: parent.predicates.slice(0, 35).map((p) => p.code),
           }
@@ -1872,7 +1996,7 @@ try {
     const caseId = params.get('case') || (legacyUranus ? 'uranus' : null);
     if (byId.has(requested)) await select(byId.get(requested));
     else if (referenceLoaders.has(caseId)) await openWalkthrough(caseId, params.get('state'));
-    else await openWalkthrough('neptune-lab');
+    else await select(null);
   }
   for (const s of resumed) {
     if (s.reference) await loadReference(s.reference);

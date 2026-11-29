@@ -2726,3 +2726,32 @@ body.is-resizing-studio * {
     background: #0e5244;
   }
 }
+
+/* The working step stays visible while the transcript and network remain available on demand. */
+#stepReview[hidden], #toggleRecord[hidden], #messages[hidden], #toggleStepGraph[hidden],
+.personal-review #caseAssessment[hidden] {display:none}
+.step-review {padding:clamp(16px, 3vw, 30px); border:1px solid var(--line); border-radius:10px; background:white; color:#20352d}
+.step-meta {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; color:#50675e; font-size:13px}
+.step-review h2 {font-size:clamp(20px,2vw,26px); line-height:1.4; margin:.8em 0 .35em}
+.step-summary,.step-next p,.step-basis p {line-height:1.65; overflow-wrap:anywhere}
+.step-next {background:#eef5f1; border-left:3px solid #317964; padding:16px; margin:20px 0 12px}
+.step-next h3 {font-size:16px;margin:0}
+.step-next p {margin:6px 0 14px}
+.step-link,#toggleRecord,#toggleStepGraph {border:0; background:transparent; color:#216352; font:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:3px}
+#toggleRecord {margin:14px 0;font-size:14px}
+#toggleStepGraph {font-size:12px;white-space:nowrap}
+.step-basis summary {cursor:pointer;padding:8px 0}
+.step-basis h4 {margin:14px 0 0}
+.step-basis p {margin:4px 0}
+.step-basis button {margin:6px 5px 0 0}
+.step-evidence,.step-evidence label {display:grid;gap:8px}
+.step-evidence {gap:15px}.step-evidence input,.step-evidence textarea {width:100%;padding:9px;font:inherit}
+body.personal-review:not(.step-graph-open) #graphHost,body.personal-review:not(.step-graph-open) .graph-actions,body.personal-review:not(.step-graph-open) #knowledgeSplit {display:none}
+@media(min-width:1024px){
+ body.personal-review:not(.step-graph-open) .knowledge-pane {grid-template-rows:minmax(160px,1fr) auto}
+ body.personal-review:not(.step-graph-open) .knowledge-pane > #graphSpace {min-height:0;height:auto}
+}
+.step-next .step-link {margin-left:12px;font-size:13px}
+.step-source,.cb-tree-help {font-size:13px;color:#50675e}
+.cb-tree-help {margin:0;padding:8px 12px;background:#f7faf8;line-height:1.45}
+.personal-review #messages[hidden] {display:none !important}

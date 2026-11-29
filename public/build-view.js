@@ -27,7 +27,7 @@ export function renderBuild(
     ordinal = first ? 0 : running ? 2 : 1;
   const steps = el('ol', null, 'build-stepper');
   steps.setAttribute('aria-label', '案例搭建进度');
-  ['明确现象', '提出假说', '生成案例'].forEach((name, i) => {
+  ['明确现象', '提出假说', '检验解释'].forEach((name, i) => {
     const li = el('li', name);
     if (i === ordinal) li.setAttribute('aria-current', 'step');
     steps.append(li);
@@ -40,7 +40,7 @@ export function renderBuild(
       el('p', draft.question, 'build-note'),
       el(
         'p',
-        '正在把已确认的条件、假说和检验方法整理成案例。计算完成后，这里会显示你的知识图和检验结果。',
+        '正在核对已确认的条件和判据。完成后，你可以查看本步结果或补充缺少的资料。',
         'build-note',
       ),
     );
@@ -93,7 +93,7 @@ export function renderBuild(
     const need = routes[draft.choice]?.need;
     if (need && !draft.edited.hypothesis && !draft.edited.criterion)
       card.append(el('p', '检验需要：' + need, 'build-note'));
-    const submit = button('生成推理图', onSubmit, 'build-primary');
+    const submit = button('确认检验方案', onSubmit, 'build-primary');
     submit.disabled = pending && (!draft.hypothesis.trim() || !draft.criterion.trim());
     actions.append(button('返回已知条件', onBack, 'build-back'), submit);
   }
