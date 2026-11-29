@@ -33,10 +33,10 @@ async function source(file) {
   if (!item.data && !item.text.trim()) throw Error('没有可读正文');
   return item;
 }
-export async function openSourceLibrary({attached=[],onApply,review=false,initial=[]}) {
+export async function openSourceLibrary({attached=[],onApply,review=false,suggestQuestion=false,initial=[]}) {
   const d = dialog('我的资料库');
   d.classList.add('source-library');
-  d.append(el('p','资料保存在当前浏览器，可用于多项研究。勾选本次要使用的来源，再载入研究。'));
+  d.append(el('p','勾选本次研究要用的资料。'));
   const chosen = new Set(attached.filter(f=>f.library).map(f=>f.id));
   const items = new Map();
   const controls=el('div',null,'source-actions'), list=el('div',null,'source-list');
@@ -63,10 +63,10 @@ export async function openSourceLibrary({attached=[],onApply,review=false,initia
       box.onchange=()=>{if(box.checked)chosen.add(f.id);else chosen.delete(f.id);update();};
       row.append(box,el('span',f.name),el('small',f.data?'图像':f.text.length+' 字'));list.append(row);
     }
-    if(!list.childNodes.length)list.append(el('p',items.size?'没有匹配的资料。':'可以一次选多份文件、导入整个文件夹，或粘贴已有笔记。'));
+    if(!list.childNodes.length)list.append(el('p',items.size?'没有匹配的资料。':'尚未导入文件'));
     update();
   }
-  function update(){apply.textContent=(review?'载入并复核':'载入本次研究')+'（'+chosen.size+'）';apply.disabled=working || (!chosen.size && (review || !attached.some(f=>f.library)));}
+  function update(){apply.textContent=(review?'分析所选资料':suggestQuestion?'载入并拟题':'载入研究')+'（'+chosen.size+'）';apply.disabled=working || (!chosen.size && (review || !attached.some(f=>f.library)));}
   async function ingest(batch){
     if(working || !batch.length)return;
     working=true;paint();
@@ -90,7 +90,8 @@ export async function openSourceLibrary({attached=[],onApply,review=false,initia
   const none=button('取消选中',()=>{for(const f of visible())chosen.delete(f.id);paint();});
   controls.append(button('批量选文件',()=>files.click()),button('导入文件夹',()=>folder.click()),files,folder);
   search.oninput=paint;
-  d.append(controls,notes,search,all,none,list,status,el('p','每轮按问题匹配最多 12 份来源及其中最多 2 张图像。长文使用相关节选，载入后可查看本轮来源。'),apply);
+  d.append(controls,notes,search,all,none,list,status,apply);
+  const info=el('details');info.append(el('summary','资料如何使用'),el('p','资料保存在此浏览器。每轮最多选取 12 份相关来源、其中最多 2 张图像。长文按相关段落分析。'));d.append(info);
   d.ondragover=e=>e.preventDefault();
   d.ondrop=e=>{e.preventDefault();e.stopPropagation();ingest([...e.dataTransfer.files]);};
   try{for(const f of await records('getAll'))items.set(f.id,f);paint();if(initial.length)await ingest(initial);}

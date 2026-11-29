@@ -328,11 +328,13 @@ function renderReview(s) {
   const view = reviewView(s),
     states = allStates(s);
   const entry = s.messages.find((m) => m.entryId && m.entryId === state.entryId);
+  if (view.stateId !== state.id) { view.record=false; view.stateId=state.id; }
   const latest = s.messages.at(-1);
   const needsAttention = latest?.error || (latest?.plan && !latest.approved && !latest.superseded);
   function displayRecord(open) {
     $('#messages').hidden = !open;
-    toggle.textContent = open ? '收起研究记录' : '展开完整研究记录';
+    card.hidden = open;
+    toggle.textContent = open ? '返回当前步骤' : '研究记录';
     toggle.setAttribute('aria-expanded', String(open));
   }
   displayRecord(view.record || !!needsAttention);
@@ -353,6 +355,7 @@ function renderReview(s) {
   const compare =
     state.entryId && b?.routes?.length > 1 && states.some((x) => x.id === b.knownState);
   const choose = (item) => {
+    view.record = false;
     s.selectedState = item.id;
     render();
     persist(s);
@@ -361,6 +364,19 @@ function renderReview(s) {
   card.replaceChildren(
     renderStepReview(state, entry, states, {
       busy: busy.has(s.id),
+      recalculate: (parameter, value) => {
+        const overrides = {...(state.overrides || entry.overrides), [parameter.id]:value};
+        const run = evaluate(entry.result.model, overrides);
+        if (!run.ok) return notify(run.errors[0]);
+        const updated = {...entry, entryId:crypto.randomUUID(), overrides, parentId:state.id,
+          result:{...entry.result, title:(parameter.label || parameter.id)+' '+value+' '+parameter.unit,
+            summary:''}};
+        s.messages.push(updated);
+        resultState(s, referenceStates(s), updated, state.id, true);
+        persist(s);
+        render();
+        scrollToAgentStart();
+      },
       library: () => libraryForStudy(s,state),
       select: choose,
       graph: showGraph,
@@ -405,7 +421,7 @@ function renderReview(s) {
             name +
             '》：' +
             note +
-            '\n使用原定判据核对，指出支持或削弱当前解释的证据、仍缺什么。保留资料中对模拟或实测的标注。',
+            '\n使用原定判据核对，先用一句话回答这份记录说明什么，再引用原文。保留资料中对模拟或实测的标注。',
           'run',
           {evidenceSource: source, evidenceId},
         );
@@ -723,7 +739,7 @@ function render() {
     ...(s?.files?.length > 3 ? [button('查看全部 '+s.files.length+' 份资料',()=>libraryForStudy(s),'mini')] : []),
   );
   if(screen === 'start' && s?.files.length) {
-    $('#startFiles').append(button('根据资料拟一个研究问题',async event=>{
+    const starter=button('根据资料拟题',async event=>{
       const control=event.currentTarget;
       control.disabled=true;control.textContent='正在阅读资料…';
       const before=$('#prompt').value;
@@ -734,8 +750,9 @@ function render() {
         if(here()!==s || page(s)!=='start' || !control.isConnected)return;
         if($('#prompt').value!==before)return notify('输入已更新，保留你的问题。');
         $('#prompt').value=question;s.draft=question;await persist(s);syncPromptHeight();$('#prompt').focus();
-      }catch(e){notify(e.message);}finally{control.disabled=false;control.textContent='根据资料拟一个研究问题';}
-    },'step-link'));
+      }catch(e){notify(e.message);}finally{control.disabled=false;control.textContent='根据资料拟题';}
+    },'step-link');
+    starter.id='sourceStarter';$('#startFiles').append(starter);
   }
   atlas(s, persist, stateOf(s), showSymbolNode);
   if (screen === 'build') drawDraft(s);
@@ -1085,6 +1102,7 @@ function beginDraft(text) {
   s.draft = '';
   s.title = text.slice(0, 60);
   s.build = newDraft(text);
+  s.build.step = 'hypothesis';
   $('#prompt').value = '';
   persist(s);
   render();
@@ -1095,7 +1113,7 @@ function completeDraft(s) {
   const d = s.build;
   if (!d || busy.has(s.id)) return;
   if (!d.hypothesis.trim() || !d.criterion.trim()) {
-    d.error = '请填写一个待检验的解释和检验方法，或点击「重新建议」。';
+    d.error = '请填写解释和判据。';
     render();
     return;
   }
@@ -1776,14 +1794,15 @@ for (const card of document.querySelectorAll('[data-showcase]')) {
 }
 function libraryForStudy(session, reviewState, initial = []) {
   const target = session || here() || create();
-  return openSourceLibrary({attached:target.files, review:!!reviewState, initial, onApply:async selected=>{
+  const suggestQuestion = page(target)==='start' && !$('#prompt').value.trim();
+  return openSourceLibrary({attached:target.files, review:!!reviewState, suggestQuestion, initial, onApply:async selected=>{
     if (here() !== target || busy.has(target.id)) throw Error('请回到原研究，等待本次运行结束后再载入。');
     target.files=[...target.files.filter(f=>!f.library),...selected];
     target.draft=$('#prompt').value;
     if (!target.build && page(target)==='start' && selected.length) target.title=target.draft.trim().slice(0,40)||selected[0].name;
     await persist(target);
     if (reviewState) {
-      submit('根据本次载入的资料，按原定判据复核「'+reviewState.title+'」。标明支持、削弱或仍缺少哪些证据，引用来源。','run',{evidenceSource:'已选研究资料'});
+      submit('根据本次载入的资料，按原定判据复核「'+reviewState.title+'」。写出从资料可得的判断，引用来源。','run',{evidenceSource:'已选研究资料'});
     } else if(target.build){
       const draft=target.build;
       outlines.delete(target.id);
@@ -1795,8 +1814,9 @@ function libraryForStudy(session, reviewState, initial = []) {
       if(page(target)==='start') {
         $('#prompt').placeholder='已载入资料。你希望用这些资料解释什么现象，或核对哪项结论？';
         $('#prompt').focus();
+        if(selected.length && suggestQuestion && !$('#prompt').value.trim()) $('#sourceStarter')?.click();
       }
-      notify('已载入 '+selected.length+' 份知识库资料。');
+      if(!suggestQuestion) notify('已载入 '+selected.length+' 份资料');
     }
   }});
 }

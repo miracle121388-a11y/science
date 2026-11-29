@@ -98,6 +98,7 @@
               <span id="sessionTitle" class="project-state-tag">新建研究</span>
             </div>
             <div class="project-actions">
+              <button type="button" id="toggleRecord" aria-expanded="false" aria-controls="messages" hidden>研究记录</button>
               <button type="button" id="shareTree" hidden>分享推演树</button>
               <button type="button" id="forkStateBtn" class="fork-state-btn" hidden></button>
               <button data-toggle="files" class="file-toggle">
@@ -113,7 +114,7 @@
                 ><span class="title-clause">开始你的研究。</span>
               </h1>
               <p class="home-sub">
-                写下你观察到了什么，或先载入已有资料。象理会拟出候选解释，你选一条检验；每一步的依据都保存在推演树中。
+                写下一个现象，或用已有资料拟题。
               </p>
             </section>
             <section id="buildHost" aria-label="搭建研究"></section>
@@ -121,7 +122,6 @@
               <div id="discoveryBrief"></div>
               <section id="caseAssessment" aria-label="推演评估"></section>
               <section id="stepReview" aria-label="当前研究步骤" hidden></section>
-              <button type="button" id="toggleRecord" aria-expanded="false" aria-controls="messages" hidden>展开研究记录</button>
               <div id="messages" role="log" aria-live="polite"></div>
             </section>
           </div>
@@ -222,12 +222,12 @@
               <button type="button" class="showcase-card" data-showcase="neptune-lab">
                 <span class="showcase-kicker">交互发现</span>
                 <strong>海王星发现 · 天王星 133″ 轨道异常</strong>
-                <span class="showcase-desc">调取历史观测档案与望远镜模拟实测，检验不同假说并演化知识网络。</span>
+                <span class="showcase-desc">用星历和模拟观测比较两种轨道解释。</span>
               </button>
               <button type="button" class="showcase-card" data-showcase="pendulum">
                 <span class="showcase-kicker">物理仿真</span>
                 <strong>小角单摆周期与机械能守恒</strong>
-                <span class="showcase-desc">实时计算摆角与角速度，拖动摆长滑块并核验能量守恒与解析解。</span>
+                <span class="showcase-desc">改变摆长，看周期和机械能怎样变化。</span>
               </button>
               <button type="button" class="showcase-card" data-showcase="rc">
                 <span class="showcase-kicker">电路计算</span>

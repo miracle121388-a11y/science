@@ -29,146 +29,132 @@ export function reviewStep(state, entry, states) {
       !build.edited?.hypothesis &&
       !build.edited?.criterion &&
       route?.need);
-  const status = failures.length
-    ? '计算需要修正'
-    : state.compared?.length
-      ? '已对照两种解释'
-      : result?.studyMap && !run
-        ? '等待观测对照'
-        : run?.ok
-          ? '已完成模型计算'
-          : result
-            ? '已形成阶段判断'
-            : build.hypothesis
-              ? '已提出假说'
-              : '已记录问题';
+  const observed = Boolean(hasNewEvidence || entry?.sourceNames?.length);
+  const status = failures.length ? '检验有偏差' : run?.ok ? '模型计算'
+    : state.compared?.length ? '解释对照' : result && observed ? '资料分析'
+    : result ? '检验思路' : build.hypothesis ? '假说' : '观察';
+  const parameter = result?.model?.parameters?.find(p => p.min !== p.max || p.min === undefined);
   let action;
-  if (failures.length) action = {kind: 'repair', label: '制定修正计划', why: failures[0]};
-  else if (children.length)
-    action = {kind: 'child', label: '查看下一步 · ' + children[0].id, why: children[0].title};
-  else if (state.compared?.length) {
-    const pending = state.compared.map(id=>states.find(st=>st.id===id)).find(st=>st?.nextAction || st?.build?.routes?.[st.build.choice]?.need);
-    action={kind:'evidence',label:'补充能区分两种解释的资料',why:pending?.nextAction || pending?.build?.routes?.[pending.build.choice]?.need || '选一份能同时核对两条路线预测的独立记录，按各自的判据比较。'};
+  if (failures.length) action = {kind: 'repair', label: '修正计算', why: failures[0]};
+  else if (run?.ok && parameter) action = {kind:'parameter', label:'重新计算', why:parameter.label || parameter.id};
+  else if (children.length) action = {kind:'child', label:'查看 '+children[0].id, why:children[0].title};
+  else if (state.compared?.length) action = {kind:'evidence', label:'对照观测', why:''};
+  else if (result?.evidence?.some(e=>e.quote && e.file)) action = {kind:'source',label:'查看引用原文',why:''};
+  else if (result && observed && !specific && !need) action = {kind:'report',label:'查看分析',why:''};
+  else if (need) action = {kind:'evidence', label:'对照观测', why:need};
+  else if (result) action = {kind:'report',label:'查看分析',why:specific || ''};
+  else action = {kind:'branch',label:'提出解释',why:''};
+  let summary = result?.summary || state.assessment || state.title;
+  let metrics = [];
+  if (run?.ok) {
+    const last = run.rows.at(-1);
+    const outputs = result.model.outputs || [];
+    const period = outputs.find(o => o.id === 'period' && o.unit === 's');
+    const energy = outputs.find(o => o.id === 'energy' && o.unit === 'J');
+    const chosen = period && energy ? [period,energy] : outputs.slice(0,2);
+    metrics = chosen.filter(o => Number.isFinite(last[o.id])).map(o => ({
+      label:o.label || o.id, value:Number(last[o.id].toPrecision(4))+' '+o.unit,
+    }));
+    if (period && energy) {
+      const check = run.checks.find(c=>c.label.includes('机械能'));
+      const duration = last[result.model.axis.id] - run.rows[0][result.model.axis.id];
+      summary = check?.passed ? duration+' '+result.model.axis.unit+' 内，每个采样点的机械能都与初始值吻合（最大偏差 '+check.maxAbsError.toExponential(1)+' J）。'
+        : failures[0] || '末次采样的计算结果';
+    } else if (metrics.length && !result.summary) summary = '末次采样 · '+last[result.model.axis.id]+' '+result.model.axis.unit;
+  } else if (state.compared?.length) {
+    summary = '';
+  } else if (result?.experiment && !observed) {
+    summary = build.criterion || result.experiment.prediction?.detail || summary;
+  } else if (!parent && !result && !build.known) {
+    summary = build.question || summary;
   }
-  else if (need || (result && !specific && !run && !result.algebra?.length && !result.logic))
-    action = {
-      kind: 'evidence',
-      label: '补充资料并复核',
-      why:
-        need ||
-        result?.limits?.[0] ||
-        build.criterion ||
-        '补充能直接检验当前解释的观测记录或资料原文。',
-    };
-  else if (run || result?.logic || result?.algebra?.length || (result && specific))
-    action = {
-      kind: 'report',
-      label: '查看本步检验记录',
-      why: specific || '核对模型假设和计算结果，再决定结论能用在哪些条件下。',
-    };
-  else
-    action = {
-      kind: 'branch',
-      label: '提出待检验的解释',
-      why: '写下一个可能原因，并说明什么结果会让你改变判断。',
-    };
-  return {
-    status,
-    action,
-    parent,
-    children,
-    criterion: build.criterion,
-    summary: result?.summary || state.assessment || state.title,
-  };
+  return {status,action,parent,children,criterion:build.criterion,summary,metrics,parameter};
 }
 
 export function renderStepReview(state, entry, states, actions) {
-  const v = reviewStep(state, entry, states);
-  const card = el('article', null, 'step-review');
-  const meta = el('header', null, 'step-meta');
-  meta.append(el('span', state.id + ' · ' + v.status));
-  if (v.parent)
-    meta.append(button('回看上一步 ' + v.parent.id, () => actions.select(v.parent), 'step-link'));
-  const text = String(v.summary)
-    .trim()
-    .split(/\n\s*\n/)[0];
-  const heading = state.title || '当前研究';
-  card.append(meta, el('h2', heading));
-  if (text && text !== heading)
-    card.append(el('p', text.length > 220 ? text.slice(0, 217) + '…' : text, 'step-summary'));
-  if (entry?.context?.evidenceSource)
-    card.append(el('p', '本步补充资料 · ' + entry.context.evidenceSource, 'step-source'));
-  if (state.compared?.length) {
-    const comparisons = el('div', null, 'step-comparisons');
-    for (const id of state.compared) {
-      const source = states.find(st => st.id === id);
-      if (!source) continue;
-      const route = source.build?.routes?.[source.build.choice];
-      const row = el('section');
-      row.append(button(id + ' · ' + (route?.label || source.title), () => actions.select(source), 'step-link'));
-      row.append(el('p', source.build?.criterion || source.assessment));
-      comparisons.append(row);
+  const v = reviewStep(state,entry,states);
+  const card = el('article',null,'step-review');
+  card.append(el('small',state.id+' / '+v.status,'step-source'));
+  const route = state.build?.routes?.[state.build.choice];
+  const title = entry?.result?.experiment && !entry.sourceNames?.length && route
+    ? '检验'+route.label : state.title;
+  card.append(el('h2', title || v.status));
+  if(v.metrics.length) {
+    const grid=el('dl',null,'result-metrics');
+    for(const item of v.metrics) {
+      const cell=el('div');
+      cell.append(el('dt',item.label),el('dd',item.value));grid.append(cell);
     }
-    card.append(comparisons);
+    card.append(grid);
   }
-  const next = el('section', null, 'step-next');
-  next.append(el('h3', '下一步'), el('p', v.action.why));
-  const execute = () => {
-    if (v.action.kind === 'child') actions.select(v.children[0]);
-    else if (v.action.kind === 'report') actions.report();
-    else if (v.action.kind === 'branch') actions.branch();
-    else if (v.action.kind === 'repair') actions.repair(v.action.why);
-    else evidenceDialog(state, v.action.why, actions);
-  };
-  const primary = button(v.action.label, execute, 'primary-btn');
-  primary.disabled = actions.busy;
-  next.append(primary);
-  if(v.action.kind==='evidence' && actions.library && !actions.busy)next.append(button('用已有资料复核',actions.library,'step-link'));
-  if (actions.compare && v.action.kind === 'evidence' && !actions.busy)
-    next.append(button('暂无资料，先对照另一种解释', actions.compare, 'step-link'));
-  if (v.children.length > 1)
-    for (const child of v.children.slice(1))
-      next.append(button(child.id + ' · ' + child.title, () => actions.select(child), 'step-link'));
-  if (actions.busy) {
-    const status = el('p', '正在复核本次输入，完成后会在树上生成新节点。');
-    status.setAttribute('role', 'status');
-    next.replaceChildren(status);
+  if(v.summary && v.summary!==title)card.append(el('p',String(v.summary).split(/\n\s*\n/)[0],'step-summary'));
+  if (state.compared?.length) {
+    const list=el('div',null,'step-comparisons');
+    for(const id of state.compared) {
+      const source=states.find(s=>s.id===id);
+      if(!source)continue;
+      const branch=source.build?.routes?.[source.build.choice];
+      const row=el('section');
+      row.append(button(branch?.label||source.title,()=>actions.select(source),'step-link'),el('p',source.build?.criterion||source.assessment));
+      list.append(row);
+    }
+    card.append(list);
+  }
+  const next=el('section',null,'step-next');
+  const note=()=>evidenceDialog(state,v.action.why || v.criterion || '',actions);
+  const compareFirst=actions.compare && !state.compared?.length && v.action.kind==='evidence';
+  if(actions.busy) {
+    const status=el('p','正在分析…');status.setAttribute('role','status');next.append(status);
+  } else if(v.action.kind==='parameter') {
+    const p=v.parameter, field=el('input'), form=el('form',null,'step-parameter'), label=el('label',(p.label||p.id)+'（'+p.unit+'）');
+    field.type='number';field.step='any';field.required=true;
+    field.value=state.overrides?.[p.id] ?? entry.overrides?.[p.id] ?? p.value;
+    if(Number.isFinite(p.min))field.min=p.min;
+    if(Number.isFinite(p.max))field.max=p.max;
+    label.append(field);
+    const go=el('button','重新计算','primary-btn');go.type='submit';
+    form.append(label,go);
+    form.onsubmit=e=>{e.preventDefault();actions.recalculate(p,field.valueAsNumber);};
+    next.append(form);
+  } else {
+    const handlers={source:()=>{
+      const d=dialog('引用原文');
+      for(const e of entry.result.evidence) d.append(el('h4',e.file),el('blockquote',e.quote));
+    },child:()=>actions.select(v.children[0]),report:actions.report,branch:actions.branch,
+      repair:()=>actions.repair(v.action.why),evidence:note};
+    const why=v.action.why;
+    if(!compareFirst && why && why!==v.summary && why!==title)next.append(el('p',why));
+    next.append(button(compareFirst?'比较两种解释':v.action.label,compareFirst?actions.compare:handlers[v.action.kind],'primary-btn'));
+    if(compareFirst)next.append(button('加入观测',note,'step-link'));
   }
   card.append(next);
-  const more = el('details', null, 'step-basis');
-  more.append(el('summary', '研究依据与其他操作'));
-  if (state.build?.question) more.append(el('h4', '研究问题'), el('p', state.build.question));
-  if (state.build?.hypothesis) more.append(el('h4', '待检验解释'), el('p', state.build.hypothesis));
-  const names=entry?.sourceNames || state.build?.sourceNames;
-  if(names?.length)more.append(el('h4','本步分析来源'),el('p',names.join('、')));
-  if (v.criterion) more.append(el('h4', '原定判据'), el('p', v.criterion));
-  if (entry?.result?.limits?.[0])
-    more.append(el('h4', '结论边界'), el('p', entry.result.limits[0]));
-  if (entry) more.append(button('打开本步完整报告', actions.report));
-  more.append(button('查看知识网络', actions.graph));
-  if (!actions.busy) {
-    if (actions.compare) more.append(button('对照另一种解释', actions.compare));
-    if (v.action.kind !== 'branch') more.append(button('从此步另开分支', actions.branch));
-    if (v.action.kind !== 'evidence')
-      more.append(
-        button('补充资料并复核', () =>
-          evidenceDialog(state, v.criterion || '填写用于对照的资料。', actions),
-        ),
-      );
-  }
-  card.append(more);
+  const tools=el('footer',null,'step-tools');
+  const hasBasis=v.criterion || entry?.result || state.build?.known;
+  if(hasBasis)tools.append(button('依据',()=>{
+    const d=dialog('本步依据');
+    for(const [label,value] of [['已知条件',state.build?.known],['判据',v.criterion],['来源',(entry?.sourceNames||state.build?.sourceNames||[]).join('、')],['适用条件',entry?.result?.limits?.join('；')]]) {
+      if(value)d.append(el('h4',label),el('p',value));
+    }
+    for(const e of entry?.result?.evidence||[])d.append(el('blockquote',e.quote),el('small',e.file));
+    if(entry)d.append(button('查看原记录',()=>{d.close();actions.report();}));
+  },'step-link'));
+  if(!actions.busy && v.action.kind!=='branch')tools.append(button('另开分支',actions.branch,'step-link'));
+  if(!actions.busy && v.action.kind!=='evidence')tools.append(button('加入观测',note,'step-link'));
+  if(!actions.busy && actions.compare && !compareFirst && !state.compared?.length)tools.append(button('比较解释',actions.compare,'step-link'));
+  if(tools.childNodes.length)card.append(tools);
   return card;
 }
 
 function evidenceDialog(state, need, actions) {
-  const d = dialog('补充资料并复核');
-  d.append(el('p', need));
+  const d = dialog('加入观测');
+  if(need)d.append(el('p',need));
+  if(actions.library)d.append(button('从资料库选择',()=>{d.close();actions.library();}));
   const form = el('form', null, 'step-evidence');
   const source = el('input'),
     note = el('textarea');
   for (const [field, title, hint] of [
     [source, '资料来源', '例如：课堂模拟记录、公开研究或自己的观测'],
-    [note, '数据或原文', '粘贴与本步有关的记录，注明单位、分组及是否为模拟数据。'],
+    [note, '观测记录', '粘贴数据或原文'],
   ]) {
     const l = el('label', title);
     field.required = true;
@@ -179,7 +165,7 @@ function evidenceDialog(state, need, actions) {
   source.maxLength = 100;
   note.maxLength = 8000;
   note.rows = 5;
-  const send = el('button', '用这份资料复核 ' + state.id, 'primary-btn');
+  const send = el('button', '分析这条记录', 'primary-btn');
   send.type = 'submit';
   form.append(send);
   form.onsubmit = (e) => {

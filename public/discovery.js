@@ -29,7 +29,7 @@ export function applySuggestions(draft, proposal) {
     draft.choice = 0;
   }
   for (const key of ['known', 'hypothesis', 'criterion']) {
-    if (key === 'known' && draft.step !== 'known') continue;
+    if (key === 'known' && draft.step !== 'known' && draft.knownState) continue;
     if (!draft.edited[key] && !draft[key] && typeof proposal[key] === 'string')
       draft[key] = proposal[key].trim();
   }
@@ -331,7 +331,7 @@ function mergeStudyMap(base, map, namespace, draftId) {
       col: n.lane === 1 || (n.lane === 0 && n.kind === 'method') ? 1 : 0,
       order: i,
       accent: n.lane === 1,
-      detail: '推演建议，待独立核验。' + n.detail,
+      detail: n.detail,
     };
   });
   const edges = map.edges.map((e) => ({

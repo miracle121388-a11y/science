@@ -2758,3 +2758,22 @@ body.personal-review:not(.step-graph-open) #graphHost,body.personal-review:not(.
 .step-comparisons {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px}
 .step-comparisons section {border:1px solid var(--line);border-radius:6px;padding:12px}
 .step-comparisons p {font-size:13px;line-height:1.55;margin:8px 0 0;white-space:pre-line}
+
+.step-review {border:0;border-top:2px solid #356b58;border-radius:0;padding:22px 0;background:transparent}
+.step-review h2 {margin:.4em 0 .65em}
+.step-review .step-next {background:transparent;border:0;padding:0;margin:20px 0}
+.step-review .step-next:empty {display:none}
+.step-tools {display:flex;flex-wrap:wrap;gap:18px;border-top:1px solid var(--line);padding:12px 0}
+.step-tools .step-link,.project-actions #toggleRecord,.build-back,.plan-editor summary {color:#50685e;text-decoration:none;font-size:13px}
+.project-actions #toggleRecord {margin:0}
+.result-metrics {display:flex;flex-wrap:wrap;gap:clamp(22px,5vw,58px);padding:14px 0;margin:0}
+.result-metrics dt,.step-parameter label {font-size:13px;color:#466154}
+.result-metrics dd {margin:4px 0;font-size:clamp(23px,3vw,34px);line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.step-parameter {display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.step-parameter label {display:grid;gap:5px}
+.step-parameter input {width:9em;padding:8px 10px;border:1px solid #b9c9c0;border-radius:5px;color:#193a2c;background:white;font:inherit}
+.plan-editor {margin:16px 0}.plan-editor summary {cursor:pointer}
+.build-card .plan-facts {white-space:pre-line;padding-inline-start:12px;border-inline-start:2px solid #a3c0b0;color:#385547}
+.plan-criterion {white-space:pre-line;line-height:1.6}
+.build-card h3 {margin-bottom:4px;font-size:14px}
+.step-tools button:focus-visible,.plan-editor summary:focus-visible {outline:2px solid #286449}

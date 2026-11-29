@@ -6,7 +6,7 @@ export function shareResearch(s,states) {
     const msg=s.messages.find(m=>m.entryId && m.entryId===st.entryId);
     const review=reviewStep(st,msg,states);
     return {id:st.id,parent:st.parent??null,compared:st.compared||[],title:st.title||st.id,
-      assessment:String(review.summary||''),hypothesis:st.build?.hypothesis||'',criterion:review.criterion||'',
+      assessment:[...review.metrics.map(m=>m.label+' '+m.value),review.summary].filter(Boolean).join('。'),hypothesis:st.build?.hypothesis||'',criterion:review.criterion||'',
       next:review.action.why||'',sources:(msg?.sourceNames||st.build?.sourceNames||[]).join('、')};
   });
   const d=dialog('分享推演树');

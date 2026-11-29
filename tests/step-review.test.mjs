@@ -19,3 +19,13 @@ test('reviewing a measurement uses the new gap, not the initial request for data
   reviewed.result.nextStep = {kind: 'review', detail: '核对两组差值'};
   assert.equal(reviewStep(base, reviewed, [base]).action.kind, 'report');
 });
+
+test('pendulum results use the chosen node parameters and expose the computed period', async () => {
+  const {examples}=await import('../public/examples.js');
+  const entry={result:{model:examples[0].model}};
+  const state={id:'S1',overrides:{L:2}};
+  const view=reviewStep(state,entry,[state]);
+  assert.equal(view.action.kind,'parameter');
+  assert.equal(view.metrics.find(m=>m.label==='周期').value,'2.837 s');
+  assert.match(view.summary,/8 s/);
+});

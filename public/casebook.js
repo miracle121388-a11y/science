@@ -239,7 +239,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
   if (comparisons.some((c) => c.length)) legend.append(el('span', 'cb-key-merge', '对照来源'));
   frame.setAttribute('aria-label', '推演状态和分支');
   if (compact && states.some(s => s.build?.question) && !walk.length) {
-    chart.append(el('p', 'cb-tree-help', '点节点可回看当时的判断；从旧节点继续，可以比较不同解释。'));
+    chart.append(el('p', 'cb-tree-help', '点节点查看这一步。'));
   }
   frame.append(canvas);
   chart.append(frame);

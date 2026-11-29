@@ -7,10 +7,17 @@ try {
   const r=await fetch('/api/trees/'+key);
   if(!r.ok)throw Error(r.status===404?'找不到这份推演树':'推演树暂时无法载入');
   const {question,steps}=await r.json();
+  for (const st of steps) {
+    if (st.title === '确定对照方法，等待资料') {
+      st.title = '对照预测';
+      if(st.assessment === '已记录待检验解释和对照方法。目前还缺少可区分两种解释的资料。') st.assessment = st.criterion;
+    }
+    if(st.next === '核对模型假设和计算结果，再决定结论能用在哪些条件下。') st.next='';
+  }
   get('question').textContent=question;
   get('restart').href='/?question='+encodeURIComponent(question);
   document.title=question+' · 象理推演树';
-  get('guide').textContent=steps.length+' 个步骤。点树上的节点，查看当时的判断和检验方法。';
+  get('guide').textContent=steps.length+' 步 · 点节点查看依据';
   const memory={};
   function select(i){
     const step=steps[i];
@@ -25,7 +32,7 @@ try {
         link.onclick=()=>select(at);basis.append(link,el('p',branch.criterion||branch.assessment));
       }
     }
-    for(const [name,value] of [['待检验解释',step.hypothesis],['怎样区分',step.criterion],['本步分析来源',step.sources],['下一步',step.next]]){
+    for(const [name,value] of [['解释',step.compared?.length ? '' : step.hypothesis],['判据',step.compared?.length ? '' : step.criterion],['来源',step.sources],['下一步',step.next]]){
       if(value)basis.append(el('h3',name),el('p',value));
     }
   }
