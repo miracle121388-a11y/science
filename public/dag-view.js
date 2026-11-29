@@ -83,10 +83,10 @@ function fallbackEngine() {
     const count = items.length;
     const tier = count >= 36 ? 'dense' : count >= 18 ? 'balanced' : 'airy';
     if (tier === 'dense')
-      return {tier, nodeRadius: 3.6, accentRadius: 4.9, methodSize: 7.2, fontSize: 10.4, maxChars: 9, rowPitch: 50, minColPitch: 126, zoneGap: 72, emptyGap: 90};
+      return {tier, nodeRadius: 4.4, accentRadius: 5.6, methodSize: 7.2, fontSize: 11.4, maxChars: 9, rowPitch: 50, minColPitch: 126, zoneGap: 72, emptyGap: 90};
     if (tier === 'balanced')
-      return {tier, nodeRadius: 4.0, accentRadius: 5.4, methodSize: 7.8, fontSize: 11.0, maxChars: 10, rowPitch: 56, minColPitch: 136, zoneGap: 76, emptyGap: 102};
-    return {tier, nodeRadius: 4.4, accentRadius: 5.8, methodSize: 8.4, fontSize: 11.4, maxChars: 12, rowPitch: 64, minColPitch: 148, zoneGap: 84, emptyGap: 118};
+      return {tier, nodeRadius: 4.8, accentRadius: 6.0, methodSize: 7.8, fontSize: 12.2, maxChars: 12, rowPitch: 56, minColPitch: 136, zoneGap: 76, emptyGap: 102};
+    return {tier, nodeRadius: 5.2, accentRadius: 6.4, methodSize: 8.4, fontSize: 12.6, maxChars: 16, rowPitch: 64, minColPitch: 148, zoneGap: 84, emptyGap: 118};
   };
   const computeLineage = (focusId, edges) => {
     const activeNodes = new Set();
@@ -443,14 +443,14 @@ export function mountGraph(host, graph, opts = {}) {
     height: 24,
     patternUnits: 'userSpaceOnUse',
   });
-  dotPattern.append(svg('circle', {cx: 12, cy: 12, r: 0.75, fill: 'rgba(148, 163, 184, 0.24)'}));
+  dotPattern.append(svg('circle', {cx: 12, cy: 12, r: 0.75, fill: 'rgba(102, 120, 111, 0.22)'}));
   defs.append(dotPattern);
 
   // Sleek, crisp chevron arrowheads positioned cleanly at exact endpoint tip
   const arrowColors = [
-    ['muted', '#94a3b8'],
-    ['active', '#0d7a6f'],
-    ['hyp', '#3b6db3'],
+    ['muted', '#8c9c95'],
+    ['active', '#0e5244'],
+    ['hyp', '#4f7fc4'],
     ['reject', '#cf6b6b'],
   ];
   for (const [key, color] of arrowColors) {
@@ -523,6 +523,29 @@ export function mountGraph(host, graph, opts = {}) {
     'M7.5 16.5h-3a1 1 0 0 1-1-1v-3',
   ]);
 
+  const legendBtn = hudBtn('显示或隐藏节点图例', ['M4 6h9', 'M4 10h9', 'M4 14h9'], '图例');
+  legendBtn.setAttribute('aria-pressed', 'false');
+
+  const LEGEND_ITEMS = [
+    ['is-knowledge', '已有知识'],
+    ['is-method', '方法'],
+    ['is-hypothesis', '假说'],
+    ['is-rejected', '已证伪'],
+    ['is-accent', '目标现象'],
+  ];
+  const legend = node('div', 'dag-legend');
+  legend.setAttribute('hidden', '');
+  for (const [cls, label] of LEGEND_ITEMS) {
+    const item = node('span', 'dag-legend-item ' + cls);
+    item.append(node('i', 'dag-legend-glyph'), node('em', 'dag-legend-text', label));
+    legend.append(item);
+  }
+  listen(legendBtn, 'click', () => {
+    const willOpen = legend.hasAttribute('hidden');
+    legend.toggleAttribute('hidden', !willOpen);
+    legendBtn.setAttribute('aria-pressed', String(willOpen));
+  });
+
   hud.append(
     focusBtn,
     node('span', 'dag-hud-sep'),
@@ -530,13 +553,15 @@ export function mountGraph(host, graph, opts = {}) {
     scaleReadout,
     zoomInBtn,
     fitBtn,
+    node('span', 'dag-hud-sep'),
+    legendBtn,
   );
 
   const tooltip = node('div', 'dag-tooltip');
   tooltip.setAttribute('role', 'tooltip');
   tooltip.setAttribute('aria-hidden', 'true');
 
-  stageWrap.append(stageRail, stage, hud, tooltip);
+  stageWrap.append(stageRail, stage, hud, legend, tooltip);
   if (!opts.resetButton) shell.append(top);
   shell.append(stageWrap);
   host.replaceChildren(shell);
@@ -873,13 +898,9 @@ export function mountGraph(host, graph, opts = {}) {
         return;
       }
       tab.btn.classList.remove('is-hidden');
-      tab.btn.classList.toggle('is-compact', !!info.compact);
-      tab.btn.classList.toggle('is-pinned-left', !!info.pinnedLeft);
       tab.btn.classList.toggle('is-active', activeStageLane === tab.lane);
       tab.btn.setAttribute('aria-hidden', 'false');
       tab.btn.tabIndex = 0;
-      tab.btn.style.left = info.left + 'px';
-      tab.btn.style.width = info.width + 'px';
       tab.countEl.textContent = String(info.count);
     });
 
@@ -914,7 +935,7 @@ export function mountGraph(host, graph, opts = {}) {
     for (const item of labelInputs) {
       const n = byId.get(item.id);
       const v = visuals.get(item.id);
-      const r = Math.max(item.radius, (v.hyp || v.accent ? 4.2 : 3) / camera.scale);
+      const r = Math.max(item.radius, (v.hyp || v.accent ? 5 : 3.6) / camera.scale);
       const pl = (overview || placements).get(item.id);
       v.labelEl.style.visibility = pl ? 'visible' : 'hidden';
       const displayedFont = overview ? 11.5 / camera.scale : labelFont;

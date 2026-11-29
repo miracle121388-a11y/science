@@ -1,9 +1,24 @@
 :root {
   --paper: #f8faf9;
   --ink: #17221d;
+  --ink-2: #3d4f47;
+  --ink-3: #5d6f66;
+  --ink-4: #6a7b74;
+  --ink-faint: #9aa9a2;
   --teal: #0e5244;
+  --teal-strong: #093d32;
+  --teal-soft: #e8f2ee;
   --rule: #e4e9e6;
+  --rule-strong: #cfd9d4;
   --soft: #f2f6f4;
+  --danger: #b0403a;
+  --danger-soft: #fbeeec;
+  --warn: #96620f;
+  --warn-soft: #fbf3e1;
+  --hyp: #2f5fa8;
+  --sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --serif: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
   color: var(--ink);
   background: var(--paper);
 }

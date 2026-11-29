@@ -847,10 +847,7 @@ export function mountCasebook(host, options) {
     const predCount = list(current.predicates).length;
     barMeta = el('span', 'cb-bar-meta', `${code} · ${predCount}`);
     barMeta.title = `状态 ${code} · 共 ${predCount} 条符号谓词`;
-    const count = el('span', 'cb-state-count', `${index + 1}/${states.length}`);
-    count.title = code + ' · ' + current.title;
-    nav.replaceChildren(prev, count, next);
-    tools.append(barMeta, nav);
+    tools.append(barMeta);
   } else {
     anchor.append(timeline, nav);
     tools.append(modeButton('assessment', '推演评估', 'cb-fold'), logic);

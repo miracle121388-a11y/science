@@ -93,33 +93,39 @@ export function renderNeptuneTrace(entry, numericalRun, verified, previouslyPrun
   const trace = el('ul', null, 'demo-tool-trace');
   trace.setAttribute('aria-label', '本轮工具执行记录');
   const verification = entry.prologVerification;
-  function row(tool, result) {
+  function row(tool, result, tone) {
     const line = el('li');
+    line.dataset.tone = tone || 'pass';
     line.append(el('strong', tool), el('span', result));
     trace.append(line);
   }
 
   if (!verification?.ok) {
-    row('Prolog', verification?.error ? '本轮规则执行中断' : '尚无执行结果');
+    row('Prolog', verification?.error ? '本轮规则执行中断' : '尚无执行结果', 'fail');
   } else {
     const query = Number.isInteger(verification.clauseCount) ? `载入 ${verification.clauseCount} 条子句` : '查询完成';
     const pruned = newPrunedLabels(entry, previouslyPrunedLabels);
     let result = '主线未推出冲突';
-    if (verification.conflicts?.length) result = `主线出现 ${verification.conflicts.length} 项冲突`;
-    else if (pruned.length) result = '排除' + pruned.map(label => `「${label}」`).join('、');
-    else if (verified && !verification.toolVerification) result = '已核对模拟观测';
-    row('Prolog', query + ' · ' + result);
+    let tone = 'pass';
+    if (verification.conflicts?.length) {
+      result = `主线出现 ${verification.conflicts.length} 项冲突`;
+      tone = 'fail';
+    } else if (pruned.length) {
+      result = '排除' + pruned.map(label => `「${label}」`).join('、');
+      tone = 'prune';
+    } else if (verified && !verification.toolVerification) result = '已核对模拟观测';
+    row('Prolog', query + ' · ' + result, tone);
   }
   if (!entry.context?.followUpAfterTest && verification?.toolVerification?.ok && predictionParameters(verification.toolVerification)) {
     row('预报核对', verified ? '已匹配预测与模拟巡天报告' : '已读取预报天区');
   }
   if (numericalRun) {
-    if (!numericalRun.ok) row('数值检验', '模型未能求值');
+    if (!numericalRun.ok) row('数值检验', '模型未能求值', 'fail');
     else {
       const failed = numericalRun.checks?.filter(check => !check.passed) || [];
       const count = numericalRun.checks?.length || 0;
       row('数值检验', failed.length ? `${failed.length} 项未通过`
-        : count ? `${count} 项通过` : '模型已求值，本轮未设置检验项');
+        : count ? `${count} 项通过` : '模型已求值，本轮未设置检验项', failed.length ? 'fail' : 'pass');
     }
   }
   return trace;

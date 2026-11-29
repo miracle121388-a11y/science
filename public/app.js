@@ -418,7 +418,9 @@ function render() {
       const evidence = m.discoveryEvidences || [];
       const tool = evidence.some(item => item.simulation) ? '模拟望远镜' : evidence.length ? '档案检索' : '推演';
       group.className = 'turn agent-step';
-      group.append(el('div', '象理 · ' + tool, 'byline'));
+      const byline = el('div', null, 'byline');
+      byline.append(el('span', '象理', 'byline-name'), el('span', tool, 'byline-tool'));
+      group.append(byline);
       if (!evidence.length) group.append(el('p', m.agentStep, 'thread-action'));
       for (const item of evidence) group.append(renderDiscoveryEvidence(item));
     } else if (m.role === 'user') {

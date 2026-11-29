@@ -1,5 +1,14 @@
 import {el, button} from './ui.js';
 
+// Status wording varies by case; group it into the four tones the timeline can show.
+const STATUS_TONES = [
+  [/待(?:实验|观测|检验)|等待检验|等待观测|pending|proposed/i, 'active'],
+  [/证伪|剪枝|被排除|不成立|失败|falsif|pruned|reject/i, 'refuted'],
+  [/受阻|瓶颈|断层|孤立|起点|blocked|stalled|isolated|anomal/i, 'blocked'],
+  [/闭环|成立|确认|成功|verified|discovered|confirmed|success/i, 'confirmed'],
+];
+const toneFor = (status) => STATUS_TONES.find(([pattern]) => pattern.test(status))?.[1] || 'active';
+
 export function renderCaseReplay(host, {states, selected, notes, onSelect}) {
   const stream = el('div', null, 'case-replay');
   const header = el('header', null, 'replay-header');
@@ -11,10 +20,13 @@ export function renderCaseReplay(host, {states, selected, notes, onSelect}) {
     const active = state === selected;
     const step = el('article', null, 'replay-step');
     step.dataset.replayState = state.id;
+    if (state.status) step.dataset.tone = toneFor(state.status);
     if (active) step.setAttribute('aria-current', 'step');
     const meta = el('div', null, 'replay-meta');
-    const badge = [state.id, state.year, state.status].filter(Boolean).join(' · ');
-    meta.append(el('span', badge), el('span', state.author));
+    const badge = el('span', null, 'replay-badge');
+    for (const part of [state.id, state.year]) if (part) badge.append(el('span', part));
+    if (state.status) badge.append(el('span', state.status, 'replay-status'));
+    meta.append(badge, el('span', state.author, 'replay-author'));
     const heading = el('h3');
     heading.append(onSelect ? button(state.title, () => onSelect(state), 'replay-title') : state.title);
     step.append(meta, heading);

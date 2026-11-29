@@ -368,9 +368,9 @@
 .cb-embedded .cb-prolog-shell {
   margin: 0;
   border: 0;
-  border-bottom: 1px solid #e6ebf2;
+  border-bottom: 1px solid #e4e9e6;
   border-radius: 0;
-  background: #f8fafc;
+  background: #ffffff;
 }
 .cb-prolog-bar {
   display: flex;
@@ -378,8 +378,8 @@
   justify-content: space-between;
   flex-wrap: nowrap;
   gap: 8px;
-  padding: 5px 12px;
-  min-height: 34px;
+  padding: 4px 12px;
+  min-height: 36px;
 }
 .cb-prolog-status,
 .cb-prolog-actions {
@@ -394,13 +394,13 @@
   gap: 8px;
 }
 .cb-prolog-badge {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: #0d7a6f;
+  color: #0e5244;
   white-space: nowrap;
 }
 .cb-prolog-shell[data-tone='loading'] .cb-prolog-badge {
-  color: #64748b;
+  color: #66786f;
 }
 .cb-prolog-shell[data-tone='conflict'] .cb-prolog-badge {
   color: #be3a46;
@@ -410,37 +410,37 @@
 }
 .cb-prolog-shell[data-tone='prediction'] .cb-prolog-badge,
 .cb-prolog-shell[data-tone='explained'] .cb-prolog-badge {
-  color: #24569e;
+  color: #2f5fa8;
 }
 .cb-prolog-shell[data-tone='error'] .cb-prolog-badge {
   color: #b45309;
 }
 .cb-prolog-ms {
   flex: none;
-  color: #94a3b8;
+  color: #6a7b74;
   font: 500 10px/1.2 'IBM Plex Mono', ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .casebook .cb-prolog-toggle {
   flex: none;
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid #d5dde7;
-  border-radius: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid #cfd9d4;
+  border-radius: 6px;
   background: #ffffff;
-  color: #334155;
+  color: #3d4f47;
   font: 500 11px/1 'IBM Plex Mono', 'PingFang SC', ui-monospace, sans-serif;
   white-space: nowrap;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .casebook .cb-prolog-toggle:hover {
-  border-color: #94a3b8;
-  background: #f1f5f9;
-  color: #0f172a;
+  border-color: #8c9c95;
+  background: #f2f6f4;
+  color: #17221d;
 }
 .casebook .cb-prolog-toggle[aria-expanded='true'] {
-  background: #0d7a6f;
-  border-color: #0d7a6f;
+  background: #0e5244;
+  border-color: #0e5244;
   color: #ffffff;
 }
 .cb-prolog-proof {
