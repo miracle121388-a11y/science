@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {GUIDED_TURN_LIMIT, guideResearch, researchFingerprint} from '../public/guided-research.js';
+import {GUIDED_TURN_LIMIT, guideResearch, recoverArchiveVerification, researchFingerprint} from '../public/guided-research.js';
+
+import {NEPTUNE_OBSERVATION_ARCHIVES, simulateTelescopeObservation} from '../public/neptune-grounding.js';
+import {resolveResearchAction} from '../public/research-actions.js';
+import {verifySymbolicState} from '../public/prolog-engine.js';
 
 const researchTurn = (action, fingerprint, extra = {}) => ({
   action: {action, ...extra}, fingerprint, checkFailed: false,
@@ -68,4 +72,34 @@ test('progress tracks actual evidence and symbolic code, ignoring regenerated id
   assert.notEqual(fingerprint(first), fingerprint([{code: 'observed(b).'}]));
   assert.notEqual(fingerprint(first), fingerprint(first, [{id: 'new_evidence'}]));
   assert.notEqual(fingerprint(first), fingerprint(first, [], {outputs: ['orbit']}));
+});
+
+test('one grounded repair is allowed, then the guide stops; a separately checked telescope action always waits', async () => {
+  const repair = {...researchTurn('repair', 'broken_rule'), checkFailed: true};
+  const attempt = await drive([repair, repair]);
+  assert.equal(attempt.executed.length, 1);
+  assert.equal(attempt.executed[0].action, 'repair');
+  assert.match(attempt.stop.note, /修复一次/);
+  const experiment = {...researchTurn('request_experiment', 'registered'), checkFailed: true};
+  assert.deepEqual((await drive([experiment])).executed, []);
+  const completed = {...researchTurn('conclude', 'scope_hit'), checkFailed: true};
+  assert.equal((await drive([completed])).stop, undefined);
+});
+
+test('reopening an old failed program recovers the forecast but cannot backdate a telescope confirmation', async () => {
+  const forecast = NEPTUNE_OBSERVATION_ARCHIVES.find(item => item.kind === 'case-prediction');
+  const old = {prologVerification: {ok: false, error: 'legacy query failed'}};
+  const oldReport = simulateTelescopeObservation({longitudeDeg: 326, toleranceDeg: 1}).observationItem;
+  const usable = [forecast, oldReport];
+  const recovered = await recoverArchiveVerification(old, usable, verifySymbolicState);
+  assert.equal(recovered.ok, false);
+  assert.equal(recovered.error, old.prologVerification.error);
+  assert.equal(recovered.toolVerification.ok, true);
+  assert.deepEqual(recovered.toolVerification.verified, []);
+  const action = resolveResearchAction({next: [{action: 'continue'}]}, {
+    archives: NEPTUNE_OBSERVATION_ARCHIVES, evidence: usable, verification: recovered});
+  assert.equal(action.action, 'request_experiment');
+  const fail = () => assert.fail('a verified archive or an absent source must not re-run');
+  assert.equal(await recoverArchiveVerification({prologVerification: recovered}, usable, fail), null);
+  assert.equal(await recoverArchiveVerification(old, [{...forecast, text: 'edited'}], fail), null);
 });

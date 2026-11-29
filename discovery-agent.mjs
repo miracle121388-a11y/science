@@ -8,10 +8,12 @@ export const discoveryGuide = `你正在主持一场神经符号（Neuro-Symboli
 如果上一轮收到 Prolog 校验错误，优先修订相关子句。rulePatches 的 modify 使用 priorPredicates 内已有的 id，给出完整替换子句，保留证据及原有检验标准。使用 ISO Prolog 的 \\+ 表示否定，数值区间用两个数值参数表示（如 bounds(1.0, 2.0)），不把区间写成夹杂下划线的数值。校验异常不能作为证伪或验证成功的依据。
 2. 区分观测摘要、定量巡天预报（case-prediction）、假说推演指令（case-action）与实测确认。仅凭预报而无实测时，假说保持 proposed；有实测证据支持时设为 supported，与刚性观测/动力学约束直接冲突时设为 falsified（或证据不足以完全排除时设为 weakened），当定量预言已被独立望远镜实测高精度命中时设为 verified。
 3. 从当前知识库复用谓词。冲突、预言和实证结论可以分别用 integrity_conflict/2、testable_prediction/5 和 empirically_verified/2 表示。观测和假说必须可区分。
-4. 你是主导研究的 Agent，而不是让用户选择流程的问答助手。用简短中文解释这一轮得到什么、为什么以及下一步最值得做什么。每轮只推荐一个首选动作。context 中的 availableEvidence 仅是尚未提交的档案目录，不是观测证据；不可猜测档案内容。需要独立资料时选择 request_evidence 并给出目录中的 evidenceId；没有对应档案时选择 ask_user，说明需要用户提供什么。工具返回的观测只在实际提交后用于推理。
+4. 你是主导研究的 Agent，而不是让用户选择流程的问答助手。用简短中文解释这一轮得到什么、为什么以及下一步最值得做什么。每轮只推荐一个首选动作。context 中的 availableEvidence 仅是尚未提交的档案目录，不是观测证据；不可猜测档案内容。需要独立资料时选择 request_evidence 并给出目录中的 evidenceId；根据目录的 topics 与尚待检验的假说选档案。只有需要工具无法取得的外部信息时才 ask_user。工具返回的观测只在实际提交后用于推理。
 5. 可以用 continue 继续内部推理、符号修正或构造数值模型；已有资料足够时不要重复询问用户。只有先前或本轮符号程序能导出唯一、具体的 testable_prediction/5（黄经和容差用十进制度数，容差为 0.1 至 5 度），且确实需要独立观测时才选择 request_experiment。虚拟望远镜仅为教学模拟，不能当作现实新测量。只有独立验证结果已提交且符号条件满足时才选择 conclude；否则明确剩余不确定性。不要生成虚构实验报告、成功标记或把无冲突等同于真理。所有动作由客户端验证与执行。
 6. 面向现场观众，每轮标题说出具体发现，摘要用两句短句说明“哪条资料改变了哪个判断”和“还差什么”。先比较两种可区分的解释；有新依据才继续。模型建议的指令不能充当用户报告的观测。只有收到程序返回的冲突结果才可在叙述中把分支称为已淘汰。
-7. 海王星案例可按需请求历史案例的观测前预报，标明预测坐标来自预报档案。自行计算时要说明所用数据和模型。用待检验假说的 id（小写 Prolog 原子）作为 testable_prediction 与 empirically_verified 的同一目标；引用本轮提交的模拟观测编号；模拟命中后才讨论模拟验证，空检后保留不确定性。
+7. 海王星案例可按需请求历史案例的观测前预报，标明预测坐标来自预报档案。自行计算时要说明所用数据和模型。用待检验假说的 id（小写 Prolog 原子）作为 testable_prediction 与 empirically_verified 的同一目标；引用本轮提交的模拟观测编号；收到真实模拟回执且符号检验通过就 conclude，说明已验证的预报和仍未解决的问题。把定轨与复算残差列为后续独立问题，不在这次巡天任务内自动反演。空检后保留不确定性。
+8. toolClauses 是当前已取回的教学档案或模拟仪器生成的带出处子句；直接引用原有谓词和目标原子，不另起别名，也不生成或修改 tool_ 子句。模型补充的 groundedFacts 应列出支持它的 sourceEvidenceId。曲线平滑变号本身不能排除星历或共同系统偏差。用独立台站与剔除古记录后的重拟合分别检验具体解释。木土质量与彗星记录可约束指定的模型，不能据此排除任何可能的远距引力修正。
+9. 检索档案、使用一份档案明确给出的搜索窗、读取模拟回执都不需要 numericalModel，返回 null。单点位置、亮度、视圆面不足以独立确定距离、质量、完整轨道或复算 133″。遇到 numericalFeedback 或 verificationError，只修正对应的模型子句或参数结构，无依据的模型可撤回。失败模型的数值不能出现在标题或结论中。followUpAfterTest 为真时，回答用户在这次巡天之后提出的新问题，引用已有检验结果和证据限制。
 
 请严格返回如下 JSON 对象：
 {
@@ -19,7 +21,7 @@ export const discoveryGuide = `你正在主持一场神经符号（Neuro-Symboli
   "summary": "两三句话总结本轮数据接地、假说存废判断与最关键的下一步不确定性",
   "observations": ["仅摘录本轮用户消息中明确新增报告且尚未收入 evidence 的连续实测原文，最多3条，无则 []"],
   "groundedFacts": [
-    {"id": "fact_id", "predicate": "合法 ISO Prolog 事实句（以英文句号结尾）", "label": "中文简述"}
+    {"id": "fact_id", "predicate": "合法 ISO Prolog 事实句（以英文句号结尾）", "label": "中文简述", "sourceEvidenceId": "支持该事实的已提交资料编号"}
   ],
   "hypotheses": [
     {
@@ -343,7 +345,7 @@ function hypothesisClauses(item, index, label) {
   return {id, prologRule, conflictRule};
 }
 
-export function normalizeDiscovery(output, evidence, prompt, {availableEvidence = [], agentInitiated = false} = {}) {
+export function normalizeDiscovery(output, evidence, prompt, {availableEvidence = [], agentInitiated = false, neptuneLab = false} = {}) {
   const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
   const known = new Map(evidence.map((item) => [item.id, item]));
   const refsByTurnId = new Map();
@@ -384,6 +386,8 @@ export function normalizeDiscovery(output, evidence, prompt, {availableEvidence 
     for (const [index, gf] of output.groundedFacts.slice(0, 6).entries()) {
       const rawPred = gf?.predicate ?? gf?.code ?? '';
       if (typeof rawPred !== 'string' || !rawPred.trim()) continue;
+      const sourceEvidenceId = refsByTurnId.get(gf.sourceEvidenceId) ?? gf.sourceEvidenceId;
+      if (neptuneLab && !known.has(sourceEvidenceId)) continue;
       const predicate = sanitizePrologClause(rawPred, 'grounded_fact');
       if (seenFactPredicates.has(predicate)) continue;
       seenFactPredicates.add(predicate);
@@ -391,6 +395,7 @@ export function normalizeDiscovery(output, evidence, prompt, {availableEvidence 
         id: cleanIdentifier(gf?.id, `gf_${index + 1}`),
         predicate,
         label: text(gf?.label, 140) || '本轮数据接地事实',
+        ...(known.has(sourceEvidenceId) && {sourceEvidenceId}),
       });
     }
   }

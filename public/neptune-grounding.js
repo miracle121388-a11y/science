@@ -307,42 +307,46 @@ export const NEPTUNE_LAB_SEED = {
 export const NEPTUNE_OBSERVATION_ARCHIVES = Object.freeze([
   Object.freeze({
     id: 'obs_three_observatories',
+    topics: ['三台站', '三座天文台', '台站一致性', '古星表', '单台仪器', '仪器系统偏差', '布瓦尔星历'],
     stage: '01 观测',
     title: '三座天文台与布瓦尔星历',
     span: '1781–1845',
     summary: '格林尼治、巴黎与柯尼斯堡同步记录 +133″ 偏离；剔除 19 次古星表后现代观测仍超 2 角分。',
     text: '【三台站同步天体测量与布瓦尔星历复核（1781–1845）】格林尼治（艾里子午环）、巴黎（阿喇戈子午仪）与柯尼斯堡（贝塞尔定标，单次测角不确定度 ±0.8″）在 1845 年历元独立测得天王星黄经较七大行星牛顿星历一致偏离 +133″（逾 2 角分），台站间互差小于 1.5″。此外，即便完全剔除 1690–1771 年全部 19 次古星表误录、仅用 1781–1845 年现代高精度子午观测拟合（布瓦尔 1821 星历检验），天王星残差在 1845 年仍超过 120″。',
-    source: '格林尼治 / 巴黎 / 柯尼斯堡天文台 1781–1845 归算记录 · 布瓦尔星历 (1821)',
+    source: '教学案例整理 · 三台站对照与布瓦尔星历复核',
     kind: 'observation',
     suggestedPrompt:
       '请基于已载入的三座天文台同步观测与布瓦尔星历复核记录，检验“古星表误差”和“单台仪器系统偏差”两项假说是否与观测直接冲突，并在 Prolog 知识库中接地事实与剪枝冲突分支。',
   }),
   Object.freeze({
     id: 'obs_giants_halley',
+    topics: ['木土质量', '卫星定标', '远距引力', '哈雷彗星', '木星质量', '土星质量'],
     stage: '02 约束',
     title: '木土卫星定质量与哈雷彗星回归',
     span: '1759–1835',
-    summary: '木土质量由卫星周期锁定至 <0.2%；哈雷彗星 35.1 AU 远日点回归严格符合平方反比引力。',
+    summary: '案例记录给出木土质量的不确定度上限与哈雷彗星回归时差，用于检验具体的质量或引力修正。',
     text: '【外行星质量锁定与远距万有引力检验（1759–1835）】由木星伽利略卫星与土星泰坦轨道周期独立测得木星质量 317.8 M⊕、土星质量 95.2 M⊕（相对不确定度 <0.2%），且木土 5:2 大不等周期与牛顿摄动完美吻合，不存在为凑合天王星而大幅调整木土质量的空间。同时，哈雷彗星在 1759 年与 1835 年两次回归中，轨道远日点延伸至 35.1 AU（远超天王星 19.2 AU），其过近日点时刻与标准牛顿平方反比万有引力预报吻合至数小时内。',
-    source: '贝塞尔 / 拉普拉斯卫星定质量记录 · 1759/1835 哈雷彗星回归历表',
+    source: '教学案例整理 · 卫星定质量与哈雷彗星回归',
     kind: 'observation',
     suggestedPrompt:
       '请结合已载入的木土卫星定质量与哈雷彗星 35.1 AU 回归记录，检验“微调木土质量”与“修改远距平方反比引力定律”两项假说，剪枝冲突分支并保留仍可成立的竞争假说。',
   }),
   Object.freeze({
     id: 'obs_uranus_residuals',
+    topics: ['逐历元', '时间序列', '残差曲线', '碰撞', '阻尼'],
     stage: '03 残差',
     title: '天王星逐历元黄经残差曲线',
     span: '1781–1845',
     summary: '1781–1822 持续超前（峰值 +68″），1822 会合后转为滞后减速，1845 偏离达 133″。',
     text: '【天王星 1781–1845 逐历元黄经残差时间序列】以七大行星基准星历扣除木土摄动后，天王星黄经残差随历元呈光滑连续变号波形：1781 年 0″，1790 年 +12″，1800 年 +24″，1810 年 +45″，1822 年在黄经约 280° 附近达正向超前峰值 +68″；1822 年会合拐点之后切向加速度反转，天王星持续减速滞后，1830 年相对峰值回落，1838 年偏离突破 -72″，至 1845 年相对 1821 星历总偏离达 133″。该光滑变号特征与单调衰减的以太阻尼或 1822 年前后的瞬时彗星撞击折点不符，指向一颗位于天王星轨道之外的未知大质量行星在 1822 年前后发生合相摄动。',
-    source: '勒维耶 (1846) / 亚当斯 (1845) 天王星 1781–1845 残差归算序列',
+    source: '教学案例整理 · 天王星 1781–1845 年残差序列',
     kind: 'observation',
     suggestedPrompt:
-      '请根据已载入的天王星 1781–1845 逐历元黄经残差曲线，检验以太阻尼与彗星撞击假说，并对未知外行星进行定量轨道反演，给出 1846 年 9 月的可巡天黄经预言及容差范围。',
+      '请根据已载入的天王星 1781–1845 逐历元黄经残差曲线，检验以太阻尼与彗星撞击假说，记录曲线能区分的机制，并说明检验外行星假说还需要哪份独立资料。',
   }),
   Object.freeze({
     id: 'forecast_search_window',
+    topics: ['观测前预报', '搜索坐标', '搜索窗', '定量预言', '巡天窗口', '巡天预报'],
     stage: '04 预报',
     title: '观测前的巡天预报',
     span: '1846',
@@ -461,4 +465,76 @@ export function simulateTelescopeObservation({
     },
     suggestedPrompt: `模拟望远镜已在黄经 ${NEPTUNE_TRUE_EPHEMERIS_1846.longitudeLabel}（距设定中心 ${deltaDeg.toFixed(2)}°）对照柏林 XXI 星图捕获一颗 8.0 等、视圆面 2.5″ 且次夜逆行移动的未知行星。请核对定量预言，并在 Prolog 知识库中检验是否达成 empirically_verified 实证闭环。`,
   };
+}
+
+// These clauses describe the teaching records, including their limits. Only a tool
+// result with matching content can contribute the associated source's facts.
+const surveyForecast = Object.freeze({body: 'trans_uranian_giant', longitudeDeg: 326, toleranceDeg: 1});
+
+export function isSubmittedArchive(item, id) {
+  if (item?.id !== id) return false;
+  const archive = NEPTUNE_OBSERVATION_ARCHIVES.find(entry => entry.id === id);
+  return archive && item.kind === archive.kind && item.text === archive.text;
+}
+
+function samePointing(a, b) {
+  return Number.isFinite(a?.longitudeDeg) && Number.isFinite(b?.longitudeDeg) &&
+    a.longitudeDeg >= 0 && a.longitudeDeg <= 360 && b.longitudeDeg >= 0 && b.longitudeDeg <= 360 &&
+    a.longitudeDeg % 360 === b.longitudeDeg % 360 &&
+    Number.isFinite(a.toleranceDeg) && a.toleranceDeg >= 0.1 && a.toleranceDeg <= 5 &&
+    a.toleranceDeg === b.toleranceDeg;
+}
+
+export function isGroundedForecast(evidence, prediction) {
+  return prediction?.body === surveyForecast.body && samePointing(surveyForecast, prediction) &&
+    evidence.some(item => isSubmittedArchive(item, 'forecast_search_window'));
+}
+
+export function matchesTelescopeReceipt(item, prediction) {
+  const measurement = item?.simulation;
+  if (!prediction?.body || item?.testedBody !== prediction.body || !samePointing(measurement, prediction) ||
+      typeof measurement.useStarChart !== 'boolean') return false;
+  const receipt = simulateTelescopeObservation(measurement).observationItem;
+  return receipt?.id === item.id && receipt.kind === item.kind && receipt.text === item.text &&
+    receipt.simulation.outcome === measurement.outcome;
+}
+
+export function neptuneToolClauses(evidence = []) {
+  const clauses = [];
+  function add(sourceEvidenceId, id, code, label, kind = 'fact') {
+    clauses.push({id: 'tool_' + id, code, kind, label, sourceEvidenceId});
+  }
+  function has(id) {
+    return evidence.some(item => isSubmittedArchive(item, id));
+  }
+  const stations = 'obs_three_observatories';
+  if (has(stations)) {
+    add(stations, 'stations', 'case_station_agreement(3, residual_arcsec(133), spread_below_arcsec(1.5)).', '三台站同向残差与台站间差值上限');
+    add(stations, 'catalog_refit', 'case_modern_refit(excluded_old_records(19), residual_above_arcsec(120)).', '剔除古星表后的现代观测拟合');
+    add(stations, 'catalog_test', 'case_rules_out(old_catalog_as_sole_cause) :- case_modern_refit(excluded_old_records(19), residual_above_arcsec(R)), R > 0.', '剔除古记录后仍有残差，排除古记录为唯一原因', 'rule');
+    add(stations, 'station_test', 'case_rules_out(single_station_as_sole_cause) :- case_station_agreement(N, residual_arcsec(R), spread_below_arcsec(S)), N > 1, R > S.', '独立台站测得共同偏离，排除单台偏差为唯一原因', 'rule');
+  }
+  const giants = 'obs_giants_halley';
+  if (has(giants)) {
+    add(giants, 'giant_masses', 'case_satellite_masses(earth_masses(317.8,95.2), relative_error_below_percent(0.2)).', '教学档案中的木星、土星质量及约束');
+    add(giants, 'comet', 'case_comet_returns(halley, years(1759,1835), aphelion_au(35.1)).', '教学档案中的哈雷彗星回归与远日点');
+  }
+  const residuals = 'obs_uranus_residuals';
+  if (has(residuals)) {
+    add(residuals, 'residual_series', 'case_residual_arcsec(1781,0).\ncase_residual_arcsec(1790,12).\ncase_residual_arcsec(1800,24).\ncase_residual_arcsec(1810,45).\ncase_residual_arcsec(1822,68).', '逐历元档案列出的黄经残差样点');
+    add(residuals, 'residual_trend', 'case_residual_trend(uranus, smooth_sign_change).', '残差平滑变号，仅约束时间形态');
+  }
+  const forecast = 'forecast_search_window';
+  if (has(forecast)) {
+    const {body, longitudeDeg, toleranceDeg} = surveyForecast;
+    add(forecast, 'forecast_window', `case_survey_forecast(${body},${longitudeDeg},${toleranceDeg},mag_range(8,9),disk_arcsec(3)).`, 'N9 教学预报的搜索窗、预期亮度和视圆面');
+    add(forecast, 'forecast_query', 'testable_prediction(B,C,T,M,D) :- case_survey_forecast(B,C,T,M,D).', '从观测前预报读取待检验的指向', 'rule');
+    const hit = evidence.find(item => item?.simulation?.outcome === 'hit' && matchesTelescopeReceipt(item, surveyForecast));
+    if (hit) {
+      const {longitudeDeg: measured, magnitude, diskArcsec} = NEPTUNE_TRUE_EPHEMERIS_1846;
+      add(hit.id, 'scope_hit', `case_scope_hit(${body},${longitudeDeg},${toleranceDeg},${measured},${magnitude},disk_arcsec(${diskArcsec}),retrograde).`, '模拟望远镜的指向、实测位置、亮度、视圆面与次夜位移');
+      add(hit.id, 'scope_check', 'empirically_verified(B,within_search_window) :- case_survey_forecast(B,C,T,mag_range(Lo,Hi),_), case_scope_hit(B,C,T,L,M,_,retrograde), Delta is abs(L-C), Delta =< T, M >= Lo, M =< Hi.', '在同一搜索窗复核位置、星等与次夜移动；视圆面为描述性对照', 'rule');
+    }
+  }
+  return clauses;
 }

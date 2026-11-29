@@ -38,34 +38,21 @@ import {material} from './materials.js';
 import {resultView, exportEntry} from './results.js';
 import {examples} from './examples.js';
 import {evaluate} from './engine.js';
-import {guideResearch, researchFingerprint} from './guided-research.js';
-import {predictionParameters, resolveResearchAction} from './research-actions.js';
+import {guideResearch, researchFingerprint, recoverArchiveVerification} from './guided-research.js';
+import {confirmsExperiment, resolveResearchAction} from './research-actions.js';
 const $ = (s) => document.querySelector(s),
   byId = new Map(),
   busy = new Set();
 let active = null;
 let capabilities = {};
 const outlines = new Map();
-const labUiStates = new WeakMap();
+const manualToolsOpen = new WeakMap();
 const guidedRuns = new WeakMap();
+const recoveringProofs = new WeakMap();
 const draftSaves = new Map();
 let threadSession, threadGroups = new WeakMap();
 const neptuneQuestion = '天王星的实际位置为什么偏离预测约 133 角秒？请比较可能的解释，并用观测资料检验。';
 let bookView, bookKey, bookSession, bookMemory;
-function getLabUiState(s) {
-  if (!s) return null;
-  if (!labUiStates.has(s)) {
-    labUiStates.set(s, {
-      tab: 'archives',
-      selectedArchiveId: 'obs_three_observatories',
-      longitude: '326',
-      tolerance: '1.0',
-      useStarChart: true,
-      lastResult: null,
-    });
-  }
-  return labUiStates.get(s);
-}
 const referenceLoaders = new Map([
   ['pluto', async () => (await import('./pluto-case.js')).plutoCase],
   ['uranus', async () => (await import('./uranus-case.js')).uranusCase],
@@ -143,6 +130,10 @@ async function select(s) {
         assessment: '已保存的研究图谱。',
       });
     persist(s);
+  }
+  if (s?.reference === 'neptune-lab') {
+    await reconcileArchiveProof(s);
+    if (revision !== selectionRevision) return;
   }
   active = s?.id || null;
   fresh();
@@ -353,33 +344,20 @@ function render() {
   $('#composer .composer-options').hidden = live;
   const evidenceChoices = $('#discoveryEvidence');
   evidenceChoices.hidden = true;
-  if (live) {
-    const stagedIds = new Set((s.stagedEvidence || []).map((ev) => ev.id));
-    const groundedIds = new Set(activeDiscoveryEvidence(s).map((ev) => ev.id));
+  if (live && !neptuneDemo) {
     const toolHost = el('div');
     const drawer = el('details', null, 'ns-manual-tools');
-    drawer.open = Boolean(getLabUiState(s).toolsOpen);
-    drawer.ontoggle = () => { getLabUiState(s).toolsOpen = drawer.open; };
-    drawer.append(el('summary', neptuneDemo ? '研究工具' : '手动研究工具'), toolHost);
+    drawer.open = Boolean(manualToolsOpen.get(s));
+    drawer.ontoggle = () => manualToolsOpen.set(s, drawer.open);
+    drawer.append(el('summary', '手动研究工具'), toolHost);
     evidenceChoices.replaceChildren(drawer);
     evidenceChoices.hidden = false;
     renderEvidenceChoices(toolHost, {
-      neptuneLab: s.reference === 'neptune-lab',
+      neptuneLab: false,
       disabled: busy.has(active),
-      usePrompt: (suggestion) => fillDiscoveryPrompt(s, suggestion),
-      onStageObservation: (item, suggestedPrompt) => stageDiscoveryObservation(s, item, suggestedPrompt),
-      stagedIds,
-      groundedIds,
-      labState: getLabUiState(s),
-      testedBodyFor: report => {
-        const verification = discoveryEntry(s)?.prologVerification;
-        const prediction = predictionParameters(verification);
-        if (prediction && prediction.longitudeDeg % 360 === report.longitudeDeg &&
-            prediction.toleranceDeg === report.toleranceDeg && report.useStarChart)
-          return verification.predictions[0].body;
-      },
+      usePrompt: suggestion => fillDiscoveryPrompt(s, suggestion),
     });
-  }
+  } else evidenceChoices.replaceChildren();
   $('#sessions').replaceChildren();
   const publicProjects = new Set();
   for (const link of document.querySelectorAll('[data-reference]')) {
@@ -462,7 +440,11 @@ function render() {
           canContinue: !busy.has(active) && !guiding && selected && !blockedByError,
           neptuneLab: neptuneDemo,
           action: inspectAction(s, m).action,
-          executeAction: (action) => conductResearch(s, () => executeResearchAction(s, m, action)),
+          previouslyPrunedLabels: discoveryLineage(s, m.parentId).flatMap(entry =>
+            (entry.prunedStates || []).filter(branch => branch.prolog?.ok && branch.prolog.conflicts?.length &&
+              branch.title?.startsWith('证伪剪枝')).map(branch => branch.shortTitle)),
+          executeAction: (action) => conductResearch(s, () => executeResearchAction(s, m, action,
+            action.action === 'request_experiment' ? '确认按这个预测执行模拟观测。' : null)),
           inspect: () => {
             selectDiscoveryState(s, m.stateId);
             showGraph();
@@ -1154,6 +1136,11 @@ async function run(s, opts, retry) {
     }
     s.messages.push(entry);
     completed = entry;
+    if (response.discovery && s.reference === 'neptune-lab') {
+      const checked = inspectAction(s, entry);
+      if (checked.errorDetail) entry.checkError = checked.errorDetail;
+      if (checked.action?.action === 'conclude') entry.scopedConclusion = checked.action.reason;
+    }
     if (response.result) {
       if (opts.guided || opts.parentId) {
         const completed = resultState(s, referenceStates(s), entry, opts.parentId);
@@ -1207,19 +1194,6 @@ function fillDiscoveryPrompt(session, suggestion) {
   persist(session);
   $('#prompt').focus();
 }
-function stageDiscoveryObservation(session, item, suggestedPrompt) {
-  if (!session || !item?.id) return;
-  session.stagedEvidence = [...(session.stagedEvidence || []).filter((x) => x.id !== item.id), item];
-  if (suggestedPrompt) {
-    session.discoverySuggestion = {label: item.title, prompt: suggestedPrompt};
-    session.draft = suggestedPrompt;
-    $('#prompt').value = suggestedPrompt;
-  }
-  persist(session);
-  render();
-  syncPromptHeight();
-  $('#prompt').focus();
-}
 function drawDiscoveryRequest() {
   const hint = $('#discoveryRequest');
   if (hint) hint.textContent = '';
@@ -1232,6 +1206,9 @@ function selectDiscoveryState(session, id) {
   persist(session);
   const entry = session.messages.find((message) => message.stateId === id);
   if (entry) document.getElementById('turn-' + entry.entryId)?.scrollIntoView({block: 'nearest'});
+  if (session.reference === 'neptune-lab') reconcileArchiveProof(session).then(updated => {
+    if (updated && here() === session && session.selectedState === id) render();
+  });
 }
 function discoveryEntry(session) {
   return session?.messages?.find((message) => message.stateId === session.selectedState);
@@ -1256,7 +1233,9 @@ function discoveryHistory(session, parentId) {
     if (!entry.discovery) continue;
     const fromUser = entry.context?.userRequested ?? !entry.context?.agentInitiated;
     if (entry.prompt && fromUser) history.push({role: 'user', content: entry.prompt});
-    history.push({role: 'assistant', content: entry.discovery.title + '\n' + entry.discovery.summary});
+    const problem = entry.prologVerification?.error || entry.discovery.numericalError || entry.checkError;
+    const answer = entry.scopedConclusion || (!problem && entry.discovery.title + '\n' + entry.discovery.summary);
+    history.push({role: 'assistant', content: [answer, problem && '提案校验未通过：' + problem].filter(Boolean).join('\n')});
   }
   return history.slice(-10);
 }
@@ -1274,6 +1253,25 @@ function activeDiscoveryEvidence(session, stateId = session?.selectedState) {
   }
   return [...out.values()];
 }
+async function reconcileArchiveProof(session) {
+  const entry = discoveryEntry(session);
+  if (!entry?.discovery || entry.prologVerification?.toolVerification) return false;
+  if (recoveringProofs.has(entry)) return recoveringProofs.get(entry);
+  const evidence = activeDiscoveryEvidence(session, entry.stateId);
+  const check = recoverArchiveVerification(entry, evidence, verifyDiscoveryClauses).then(async proof => {
+    if (!proof || !session.messages.includes(entry)) return false;
+    entry.prologVerification = proof;
+    const state = allStates(session).find(st => st.id === entry.stateId);
+    if (state) state.prolog = {...state.prolog, toolVerification: proof.toolVerification};
+    const action = inspectAction(session, entry).action;
+    if (action?.action === 'conclude') entry.scopedConclusion = action.reason;
+    await persist(session);
+    return true;
+  });
+  recoveringProofs.set(entry, check);
+  try { return await check; } finally { recoveringProofs.delete(entry); }
+}
+
 function inspectAction(session, entry) {
   const evidence = activeDiscoveryEvidence(session, entry.stateId);
   const model = entry.discovery.numericalModel;
@@ -1281,16 +1279,29 @@ function inspectAction(session, entry) {
   const numericalFailure = Boolean(entry.discovery.numericalError ||
     (numerical && (!numerical.ok || numerical.checks.some(c => !c.passed))));
   const verification = entry.prologVerification;
+  const failedHypothesis = entry.discovery.hypotheses?.find(hyp => hyp._prologCheck?.ok === false);
+  const errorDetail = [
+    verification?.error, verification?.toolVerification?.error, failedHypothesis?._prologCheck.error,
+    turnConflict(verification), entry.discovery.numericalError,
+    ...(numerical?.errors || []), ...(numerical?.checks || []).filter(check => !check.passed).map(check => check.detail),
+  ].filter(Boolean).join(' · ');
   const action = resolveResearchAction(entry.discovery, {
-    verification, numericalFailure, evidence,
+    verification, numericalFailure, numericalRun: numerical, errorDetail, evidence,
+    followUpAfterTest: entry.context?.followUpAfterTest,
     groundedIds: evidence.map(item => item.id),
     archives: session.reference === 'neptune-lab' ? NEPTUNE_OBSERVATION_ARCHIVES : [],
   });
   return {
-    action,
-    fingerprint: researchFingerprint(stateOf(session), entry, evidence),
-    checkFailed: verification?.ok !== true || Boolean(verification.conflicts?.length) || numericalFailure,
+    action, errorDetail,
+    fingerprint: researchFingerprint(allStates(session).find(state => state.id === entry.stateId), entry, evidence),
+    checkFailed: verification?.ok !== true || verification.toolVerification?.ok === false ||
+      Boolean(verification.conflicts?.length) || Boolean(failedHypothesis) || numericalFailure,
   };
+}
+
+function turnConflict(verification) {
+  const conflict = verification?.conflicts?.[0];
+  return conflict ? `规则冲突：${conflict.conflictType}（${conflict.detail}）` : '';
 }
 
 function pauseGuidedRun(session) {
@@ -1323,7 +1334,7 @@ async function conductResearch(session, first) {
   }
 }
 
-function executeResearchAction(session, entry, requested) {
+function executeResearchAction(session, entry, requested, consent = null) {
   if (busy.has(session.id) || here() !== session || session.selectedState !== entry.stateId || !capabilities.configured) return;
   const {action} = inspectAction(session, entry);
   if (!action || JSON.stringify(action) !== JSON.stringify(requested)) return;
@@ -1334,11 +1345,13 @@ function executeResearchAction(session, entry, requested) {
     if (!evidence) return;
     label = '调取档案 · ' + evidence.title;
   } else if (action.action === 'request_experiment') {
+    if (!consent) return;
     const report = simulateTelescopeObservation(action.parameters);
     if (!report.ok) return notify(report.error);
-    evidence = {...report.observationItem, testedBody: action.body, source: '虚拟望远镜教学模拟'};
+    evidence = {...report.observationItem, testedBody: action.body};
+    session.messages.push({role: 'user', content: consent});
     label = '提交模拟望远镜报告';
-  } else if (action.action !== 'continue') return;
+  } else if (!['continue', 'repair'].includes(action.action)) return;
   return submitDiscovery(session, action.action === 'request_experiment'
     ? '请根据刚刚提交的虚拟望远镜模拟报告，核对先前保存的定量预言和容差。'
     : action.prompt || action.label, label, evidence ? [evidence] : []);
@@ -1349,6 +1362,11 @@ function submitDiscovery(session, text, agentStep = null, actionEvidence) {
   if (!capabilities.configured) return notify('模型服务尚未配置。');
   const parent = stateOf(session);
   const previous = discoveryEntry(session);
+  const diagnosis = previous && inspectAction(session, previous);
+  const followUpAfterTest = Boolean(previous?.context?.followUpAfterTest ||
+    (!agentStep && diagnosis?.action?.action === 'conclude'));
+  const rejected = (previous?.prologVerification?.rejectedClauses || []).slice(0, 8)
+    .map(({id, code}) => ({id, code, rejected: true}));
   const priorEvidence = activeDiscoveryEvidence(session).filter((ev) => ev.kind !== 'attachment');
   const staged = actionEvidence ?? [...(session.stagedEvidence || [])];
   const mergedPrior = new Map(priorEvidence.map((ev) => [ev.id, ev]));
@@ -1387,19 +1405,24 @@ function submitDiscovery(session, text, agentStep = null, actionEvidence) {
     submittedItems: staged,
     context: {
       agentInitiated,
+      followUpAfterTest,
       userRequested: !agentStep,
       phenomenon: session.phenomenon || phenomenon,
       neptuneLab: session.reference === 'neptune-lab',
-      priorVerification: parent?.prolog,
-      numericalFeedback: previous?.discovery?.numericalModel ? (() => {
+      priorVerification: previous?.prologVerification || parent?.prolog,
+      numericalFeedback: previous?.discovery?.numericalError ? {ok: false, errors: [previous.discovery.numericalError]} :
+        previous?.discovery?.numericalModel ? (() => {
         const result = evaluate(previous.discovery.numericalModel, previous.numericalOverrides || {});
         return {ok: result.ok, errors: result.errors, checks: result.checks};
       })() : undefined,
       request,
-      previous: previous?.discovery,
+      previous: diagnosis?.checkFailed ? undefined : previous?.discovery,
       stateId: parent?.id,
-      priorPredicates: (parent?.predicates || []).slice(-50).reverse().map(({id, code}) => ({id, code})),
-      verificationError: parent?.prolog?.ok === false ? parent.prolog.error : undefined,
+      priorPredicates: [
+        ...rejected,
+        ...(parent?.predicates || []).slice(-(50 - rejected.length)).reverse().map(({id, code}) => ({id, code})),
+      ],
+      verificationError: diagnosis?.errorDetail || (parent?.prolog?.ok === false ? parent.prolog.error : undefined),
       evidence: evidence.slice(-30),
     },
   });
@@ -1445,9 +1468,13 @@ $('#composer').onsubmit = (e) => {
   }
   if (isDiscovery(here())) {
     const session = here();
-    const drawer = $('#discoveryEvidence .ns-manual-tools');
-    if (drawer) drawer.open = false;
-    conductResearch(session, () => submitDiscovery(session, text));
+    const entry = discoveryEntry(session);
+    const action = session.reference === 'neptune-lab' && entry ? inspectAction(session, entry).action : null;
+    if (confirmsExperiment(text, action) && !busy.has(session.id) && !guidedRuns.has(session)) {
+      session.draft = '';
+      $('#prompt').value = '';
+      conductResearch(session, () => executeResearchAction(session, entry, action, text));
+    } else conductResearch(session, () => submitDiscovery(session, text));
     return;
   }
   if (document.body.dataset.screen === 'start') {
@@ -1528,7 +1555,7 @@ async function openWalkthrough(id, initialState, restart = false) {
       delete s.neptunePromptOffered;
       delete s.selectedState;
       delete s.discoverySuggestion;
-      labUiStates.delete(s);
+      manualToolsOpen.delete(s);
     }
     const needsSeed =
       !s.states?.length ||
