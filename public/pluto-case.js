@@ -182,6 +182,7 @@ const versions = [
   {
     "id": "S0",
     "parent": null,
+    "treeLabel": "基准星历",
     "title": "1900 基准太阳系知识库",
     "fullTitle": "S0 · 1900 经典太阳系知识网络（检测到孤立科学异常）",
     "year": "1900",
@@ -287,6 +288,7 @@ const versions = [
   {
     "id": "S1",
     "parent": "S0",
+    "treeLabel": "星表误差",
     "title": "古老星表记录误差",
     "fullTitle": "S1 · 观测质疑分支：归因于 1781 年前古老星表（弗兰斯蒂德记录）失准",
     "year": "1877",
@@ -397,6 +399,7 @@ const versions = [
   {
     "id": "S2",
     "parent": "S0",
+    "treeLabel": "仪器漂移",
     "title": "望远镜仪器系统漂移",
     "fullTitle": "S2 · 观测质疑分支：归因于子午仪机械刻度与大气折射漂移",
     "year": "1880",
@@ -507,6 +510,7 @@ const versions = [
   {
     "id": "S3",
     "parent": "S0",
+    "treeLabel": "海王星质量",
     "title": "上调海王星质量参数",
     "fullTitle": "S3 · 参数重估分支：尝试上调已知海王星质量 +7.5% 吸收残差",
     "year": "1895",
@@ -618,6 +622,7 @@ const versions = [
   {
     "id": "S4",
     "parent": "S0",
+    "treeLabel": "双星质量",
     "title": "土星-天王星质量联合微调",
     "fullTitle": "S4 · 参数重估分支：联合重调土星与天王星质量参数",
     "year": "1900",
@@ -729,6 +734,7 @@ const versions = [
   {
     "id": "S5",
     "parent": "S0",
+    "treeLabel": "引力指数",
     "title": "霍尔引力指数修正 (r^-2.00016)",
     "fullTitle": "S5 · 公理修改分支：阿萨夫·霍尔远距万有引力指数修正假设",
     "year": "1903",
@@ -839,6 +845,7 @@ const versions = [
   {
     "id": "S6",
     "parent": "S0",
+    "treeLabel": "未知引力源",
     "title": "构造未知海外引力源 (Planet X)",
     "fullTitle": "S6 · ILP 关键突破：自动发明全新中间隐变量“未知海外引力源 (Planet X)”",
     "year": "1905",
@@ -949,6 +956,7 @@ const versions = [
   {
     "id": "S7",
     "parent": "S6",
+    "treeLabel": "弥散尘埃带",
     "title": "子假说：弥散星际尘埃带",
     "fullTitle": "S7 · 形态细化分支：假设海外引力源为均匀弥散尘埃环",
     "year": "1908",
@@ -1064,6 +1072,7 @@ const versions = [
   {
     "id": "S8",
     "parent": "S6",
+    "treeLabel": "行星 O",
     "title": "皮克林“行星 O”方案 (51.9 AU)",
     "fullTitle": "S8 · 真实历史分支：哈佛皮克林“行星 O”圆轨模型（a=51.9 AU）",
     "year": "1908",
@@ -1180,6 +1189,7 @@ const versions = [
   {
     "id": "S9",
     "parent": "S6",
+    "treeLabel": "早期巡天",
     "title": "洛威尔早期天秤座巡天 (1909)",
     "fullTitle": "S9 · 真实历史分支：洛威尔初版轨道解与 1906–1909 天秤座无果巡天",
     "year": "1909",
@@ -1292,6 +1302,7 @@ const versions = [
   {
     "id": "S10",
     "parent": "S6",
+    "treeLabel": "椭圆轨道",
     "title": "洛威尔 1915 椭圆精算模型",
     "fullTitle": "S10 · 理论精算突破：高偏心率海外行星模型（a≈43 AU，双子座天区预言）",
     "year": "1915",
@@ -1408,6 +1419,7 @@ const versions = [
   {
     "id": "S11",
     "parent": "S10",
+    "treeLabel": "底片比对",
     "title": "传统人工底片比对受阻",
     "fullTitle": "S11 · 实测瓶颈分支：1914–1916 小口径照相与人工叠片排查漏检",
     "year": "1916",
@@ -1520,6 +1532,7 @@ const versions = [
   {
     "id": "S12",
     "parent": "S10",
+    "treeLabel": "闪视巡天",
     "title": "13英寸照相仪+闪视仪巡天",
     "fullTitle": "S12 · 观测闭环升级：1929 启用 13 英寸天体照相仪与闪视比较仪系统扫图",
     "year": "1929",
@@ -1637,6 +1650,7 @@ const versions = [
   {
     "id": "S13",
     "parent": "S12",
+    "treeLabel": "发现冥王星",
     "title": "1930 发现闭环：冥王星 (Pluto)",
     "fullTitle": "S13 · 实证发现闭环：汤博捕获冥王星 (Pluto)，完整知识网络闭合",
     "year": "1930",

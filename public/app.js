@@ -668,6 +668,9 @@ function drawCasebook(s) {
     bookMemory = {};
   }
   const newKey = JSON.stringify([s?.id, selected?.id, states.length, !!s?.build, selected?.predicates?.length]);
+  const origin = $('#draftOrigin');
+  origin.hidden = !!selected || !s?.build?.question;
+  origin.textContent = origin.hidden ? '' : s.build.question;
   if (bookKey === newKey) return;
   bookKey = newKey;
   bookView?.destroy();
@@ -733,8 +736,12 @@ function drawCasebook(s) {
       persist(s);
     }
     if (panel === 'logic') {
-      if (focusId) focusGraphNode(focusId);
-      else bookView.showLogic();
+      if (focusId) {
+        focusGraphNode(focusId, false);
+        const node = state.graph?.nodes.find((n) => n.id === focusId);
+        if (node) bookView.revealNode(node);
+        else bookView.showLogic();
+      } else bookView.showLogic();
     } else if (panel === 'graph') {
       if (focusId) focusGraphNode(focusId, false);
       else showGraph();
@@ -792,7 +799,7 @@ function drawCasebook(s) {
     scienceSourceUrl: source.scienceSourceUrl,
     walkthroughPath: isPluto ? ['S0', 'S6', 'S10', 'S12', 'S13'] : curated?.walkthroughPath,
     onSelectState: live ? (i) => selectDiscoveryState(s, states[i].id) : selectStep && ((i) => selectStep(states[i])),
-    onFocusNode: focusGraphNode,
+    onFocusNode: (id) => focusGraphNode(id, false),
     onBranch: s.build || live ? undefined : (i) => branchFrom(s, states[i]),
   });
 }
@@ -879,6 +886,7 @@ function drawDraft(s) {
           if (!d.edited[field]) d[field] = '';
       }
       d[k] = v;
+      if (k === 'question' && !stateOf(s)) $('#draftOrigin').textContent = v;
       d.edited[k] = true;
       d.error = '';
       persist(s);

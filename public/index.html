@@ -249,16 +249,17 @@
           tabindex="0"
         ></div>
         <aside id="knowledgePane" class="knowledge-pane" aria-label="研究知识">
-          <section class="knowledge-top" aria-label="符号知识与搜索树">
+          <section class="knowledge-top" aria-label="推演树与符号知识库">
             <div id="caseSummary"></div>
             <div id="caseEmpty">
-              <h2 class="pane-heading">符号知识 / 搜索树</h2>
-              <p class="pane-empty">建立推演状态后，这里会显示符号知识和分支。</p>
+              <h2 class="pane-heading">推演树</h2>
+              <p id="draftOrigin" class="draft-origin" hidden></p>
+              <p class="pane-empty">确认已知条件后，这个问题会成为推演树的起点。</p>
             </div>
           </section>
           <div id="knowledgeSplit" role="separator" aria-orientation="horizontal"
-               aria-label="调整符号区和知识网络的高度" aria-valuemin="25" aria-valuemax="65"
-               aria-valuenow="41" tabindex="0"></div>
+               aria-label="调整推演树和知识网络的高度" aria-valuemin="25" aria-valuemax="65"
+               aria-valuenow="52" tabindex="0"></div>
           <section id="graphSpace" aria-labelledby="graphTitle">
             <header class="pane-heading graph-heading">
               <h2 id="graphTitle">知识网络</h2>

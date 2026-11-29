@@ -491,16 +491,6 @@
 .dag-stage.is-focus-mode:not(.has-spotlight) .dag-node:not(.is-accent):not(.is-hypothesis):not(.is-rejected):not(.is-new):not(.is-focus-anchor) {
   opacity: 0.22;
 }
-/* Semantic zoom: hide cluttered micro-labels when zoomed out on dense graphs; reveal on hover/select */
-.dag-stage.is-labels-hidden .dag-node:not(.is-hovered):not(.is-selected):not(.is-spotlight) .label {
-  opacity: 0;
-}
-.dag-stage.is-labels-hidden .dag-node.is-hovered .label,
-.dag-stage.is-labels-hidden .dag-node.is-selected .label,
-.dag-stage.is-labels-hidden .dag-node.is-spotlight .label {
-  opacity: 1;
-}
-
 /* Floating executive canvas controls */
 .dag-hud {
   position: absolute;

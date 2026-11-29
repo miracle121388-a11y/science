@@ -57,10 +57,10 @@ export function graphEditor(apply) {
     const rect = pane.getBoundingClientRect();
     resizeTop(((event.clientY - rect.top) / rect.height) * 100);
   };
-  split.ondblclick = () => resizeTop(41);
+  split.ondblclick = () => resizeTop(52);
   split.onkeydown = (event) => {
     const current = Number(split.getAttribute('aria-valuenow'));
-    const sizes = {ArrowUp: current - 3, ArrowDown: current + 3, Home: 41};
+    const sizes = {ArrowUp: current - 3, ArrowDown: current + 3, Home: 52};
     if (!(event.key in sizes)) return;
     event.preventDefault();
     resizeTop(sizes[event.key]);
@@ -166,7 +166,7 @@ export function graphEditor(apply) {
     };
   }
 }
-function inspect(node) {
+function inspect(node, showBasis) {
   const d = dialog(node.label);
   d.classList.add('node-detail');
   d.append(el('p', node.detail || '该节点由当前研究的符号规格生成。', 'graph-node-note'));
@@ -178,6 +178,7 @@ function inspect(node) {
     a.target = '_blank';
     d.append(a);
   }
+  if (showBasis) d.append(button('查看符号依据', () => { d.close(); showBasis(); }, 'tool-btn'));
   const edges = activeGraph.edges.filter((e) => e.to === node.id || e.from === node.id);
   if (edges.length) {
     d.append(el('h4', '相邻关系'));
@@ -240,17 +241,18 @@ export function atlas(s, persist, state, onSymbolNode) {
   $('#graphReset').disabled = true;
   $('#graphEmpty').hidden = !!data?.nodes?.length;
   if (!data?.nodes?.length) return;
+  const summary = [state?.id, data.nodes.length + ' 个节点', data.edges.length + ' 条关系'].filter(Boolean).join(' · ');
+  $('#graphSelection').textContent = summary;
   const layoutKey = state?.id || title;
   const previous = s?.graphLayouts?.[layoutKey];
   view = mountGraph(host, data, {
     layout: previous,
     resetButton: $('#graphReset'),
     onSelection: (node) => {
-      $('#graphSelection').textContent = node?.shortLabel || node?.label || '';
+      $('#graphSelection').textContent = node?.shortLabel || node?.label || summary;
     },
     onSelect: (node) => {
-      if (state) onSymbolNode(node, inspect);
-      else if (node) inspect(node);
+      if (node) inspect(node, state ? () => onSymbolNode(node, inspect) : undefined);
     },
     onLayout: (layout) => {
       if (s) {

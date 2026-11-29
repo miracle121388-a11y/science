@@ -600,6 +600,7 @@ const NEPTUNE_MCTS_STATES = [
   // N0: Baseline Epistemic Gap
   {
     id: "N0",
+    treeLabel: "基准星历",
     parentId: null,
     stepOrder: 0,
     shortTitle: "七大行星基准与断层",
@@ -627,6 +628,7 @@ const NEPTUNE_MCTS_STATES = [
   // N1: Pruned — Pre-1781 Ancient Star Catalog Error
   {
     id: "N1",
+    treeLabel: "星表误记",
     parentId: "N0",
     stepOrder: 1,
     shortTitle: "古老星表误记假说",
@@ -685,6 +687,7 @@ const NEPTUNE_MCTS_STATES = [
   // N2: Pruned — Instrument & Atmospheric Refraction Error
   {
     id: "N2",
+    treeLabel: "仪器折光",
     parentId: "N0",
     stepOrder: 2,
     shortTitle: "仪器与折光漂移假说",
@@ -743,6 +746,7 @@ const NEPTUNE_MCTS_STATES = [
   // N3: Pruned — Retune Jupiter/Saturn Masses
   {
     id: "N3",
+    treeLabel: "木土质量",
     parentId: "N0",
     stepOrder: 3,
     shortTitle: "微调木土质量假说",
@@ -801,6 +805,7 @@ const NEPTUNE_MCTS_STATES = [
   // N4: Pruned — Luminiferous Ether Drag / Comet Impact
   {
     id: "N4",
+    treeLabel: "外力扰动",
     parentId: "N0",
     stepOrder: 4,
     shortTitle: "以太阻尼与彗星撞击",
@@ -859,6 +864,7 @@ const NEPTUNE_MCTS_STATES = [
   // N5: Pruned — Modify Newton's Inverse-Square Gravity Law
   {
     id: "N5",
+    treeLabel: "远距引力",
     parentId: "N0",
     stepOrder: 5,
     shortTitle: "远距引力偏离平方反比",
@@ -917,6 +923,7 @@ const NEPTUNE_MCTS_STATES = [
   // N6: Breakthrough — Introduce Trans-Uranian Latent Giant Planet
   {
     id: "N6",
+    treeLabel: "未知行星",
     parentId: "N0",
     stepOrder: 6,
     shortTitle: "引入外轨道未知行星",
@@ -961,6 +968,7 @@ const NEPTUNE_MCTS_STATES = [
   // N7: Pruned/Stalled — Adams 1845 Bode-Constrained Solution & Greenwich Delay
   {
     id: "N7",
+    treeLabel: "亚当斯初解",
     parentId: "N6",
     stepOrder: 7,
     shortTitle: "亚当斯初解与巡天延误",
@@ -1030,6 +1038,7 @@ const NEPTUNE_MCTS_STATES = [
   // N8: Main Trunk — Le Verrier June 1846 Relaxed Inversion
   {
     id: "N8",
+    treeLabel: "勒维耶反演",
     parentId: "N6",
     stepOrder: 8,
     shortTitle: "勒维耶放宽半长轴反演",
@@ -1084,6 +1093,7 @@ const NEPTUNE_MCTS_STATES = [
   // N9: Sharp Testable Prediction — Aug 31, 1846
   {
     id: "N9",
+    treeLabel: "巡天预言",
     parentId: "N8",
     stepOrder: 9,
     shortTitle: "326°00′ 定量巡天预言",
@@ -1149,6 +1159,7 @@ const NEPTUNE_MCTS_STATES = [
   // N10: Pruned — Cambridge Challis Blind Sweep Miss (Instrument/Chart Bottleneck)
   {
     id: "N10",
+    treeLabel: "剑桥盲扫",
     parentId: "N9",
     stepOrder: 10,
     shortTitle: "剑桥无星图盲扫漏检",
@@ -1238,6 +1249,7 @@ const NEPTUNE_MCTS_STATES = [
   // N11: Empirical Closure — Berlin Observatory Sept 23, 1846 (326°52′)
   {
     id: "N11",
+    treeLabel: "柏林观测",
     parentId: "N9",
     stepOrder: 11,
     shortTitle: "柏林天文台捕获海王星",
@@ -1466,6 +1478,7 @@ function snapshot(state) {
     id: state.id,
     parent: state.parentId,
     title: state.shortTitle,
+    treeLabel: state.treeLabel,
     fullTitle: state.fullTitle,
     year: state.yearLabel,
     author: state.historicalFigureZh,

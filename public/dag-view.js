@@ -749,6 +749,34 @@ export function mountGraph(host, graph, opts = {}) {
     }
   }
 
+  // At overview scale, reserve screen space for legible labels before placing lower-priority ones.
+  const labelMeasure = document.createElement('canvas').getContext('2d');
+  function overviewLabels(inputs, font) {
+    labelMeasure.font = '500 ' + font + 'px system-ui, sans-serif';
+    const positions = new Map();
+    const occupied = inputs.map(({x, y}) => {
+      const at = worldToScreen(x, y);
+      return {x: at.x - 4, y: at.y - 4, w: 8, h: 8};
+    });
+    const score = (n) => n.priority + (n.id === (hovered || selected) ? 10000 : 0);
+    for (const n of [...inputs].sort((a, b) => score(b) - score(a))) {
+      const at = worldToScreen(n.x, n.y);
+      const w = Math.ceil(labelMeasure.measureText(n.shortText).width) + 3;
+      for (const dx of [0, -w / 3, w / 3]) {
+        for (const dy of [9, -font - 9]) {
+          const box = {x: at.x + dx - w / 2, y: at.y + dy, w, h: font + 2};
+          if (box.x < 4 || box.y < 27 || box.x + w > width - 4 || box.y + box.h > height - 26) continue;
+          if (occupied.some((other) => overlaps(box, other, 2))) continue;
+          positions.set(n.id, {dx: dx / camera.scale, dy: (dy + font) / camera.scale, anchor: 'middle'});
+          occupied.push(box);
+          break;
+        }
+        if (positions.has(n.id)) break;
+      }
+    }
+    return positions;
+  }
+
   function draw() {
     width = stage.clientWidth || width;
     height = stage.clientHeight || height;
@@ -827,8 +855,8 @@ export function mountGraph(host, graph, opts = {}) {
       .join(',');
 
     // Semantic zoom: hide non-focused node labels cleanly when rendered text gets too small
-    const hideLabels = engine.shouldHideLabels(labelFont, camera.scale);
-    stage.classList.toggle('is-labels-hidden', hideLabels);
+    const hideLabels = labelFont * camera.scale < 11.5;
+    const overview = hideLabels ? overviewLabels(labelInputs, 11.5) : null;
 
     resetButton.disabled = !hasCustomPositions && !hasCustomCamera && !focusMode;
 
@@ -886,8 +914,10 @@ export function mountGraph(host, graph, opts = {}) {
     for (const item of labelInputs) {
       const n = byId.get(item.id);
       const v = visuals.get(item.id);
-      const r = item.radius;
-      const pl = placements.get(item.id);
+      const r = Math.max(item.radius, (v.hyp || v.accent ? 4.2 : 3) / camera.scale);
+      const pl = (overview || placements).get(item.id);
+      v.labelEl.style.visibility = pl ? 'visible' : 'hidden';
+      const displayedFont = overview ? 11.5 / camera.scale : labelFont;
 
       if (v.method) {
         const s = r * 1.72;
@@ -903,15 +933,15 @@ export function mountGraph(host, graph, opts = {}) {
       if (v.halo) v.halo.setAttribute('r', (r + 2.8).toFixed(2));
       if (v.pulseRing) v.pulseRing.setAttribute('r', (r + 4.8).toFixed(2));
 
-      if (v.shortKey !== item.shortText + ':' + labelFont) {
-        v.shortKey = item.shortText + ':' + labelFont;
+      if (v.shortKey !== item.shortText + ':' + displayedFont) {
+        v.shortKey = item.shortText + ':' + displayedFont;
         v.labelEl.textContent = item.shortText;
-        v.labelEl.style.fontSize = labelFont + 'px';
+        v.labelEl.style.fontSize = displayedFont + 'px';
       }
 
       if (pl) {
         v.labelEl.setAttribute('x', (pl.dx || 0).toFixed(1));
-        v.labelEl.setAttribute('y', (pl.dy || 14).toFixed(1));
+        v.labelEl.setAttribute('y', (pl.dy ?? 14).toFixed(1));
         v.labelEl.setAttribute('text-anchor', pl.anchor || 'middle');
         if (pl.box) obstacles.push(pl.box);
       }

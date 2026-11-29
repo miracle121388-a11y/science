@@ -140,9 +140,9 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     frame = el('div', 'cb-tree-frame'),
     canvas = el('div', 'cb-tree-canvas');
   const hasScores = states.some((s) => Number.isFinite(s.q));
-  const rowHeight = compact ? 57 : hasScores ? 94 : 84;
+  const rowHeight = compact ? 85 : hasScores ? 94 : 84;
   const levels = Math.max(...[...positions.values()].map((p) => p.depth)) + 1;
-  const height = levels * rowHeight + 10;
+  const height = levels * rowHeight + 20;
   const y = (i) => 30 + positions.get(i).depth * rowHeight;
   const x = (i) => (1000 * (0.2 + positions.get(i).x)) / (slots + 0.35);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -151,9 +151,17 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
   svg.setAttribute('aria-hidden', 'true');
   canvas.style.height = height + 'px';
   canvas.style.minWidth = Math.max(250, (slots + 0.35) * (compact ? 59 : 118)) + 'px';
+  const vertical = (v) => compact ? (100 * v / height) + '%' : v + 'px';
+  if (compact) {
+    canvas.style.setProperty('--tree-slots', slots + 0.35);
+    canvas.style.setProperty('--tree-levels', levels);
+    canvas.style.minWidth = '';
+    canvas.style.height = '';
+    canvas.dataset.reading = String(Boolean(memory.reading));
+  }
   for (let d = 0; d < levels; d++) {
     const guide = el('div', 'cb-depth', 'D' + d);
-    guide.style.top = 30 + d * rowHeight + 'px';
+    guide.style.top = vertical(30 + d * rowHeight);
     canvas.append(guide);
   }
   canvas.append(svg);
@@ -216,14 +224,14 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
           ? '两种解释对照'
           : s.entryId && s.build?.routes?.[s.build.choice]?.label
             ? s.build.routes[s.build.choice].label + '检验'
-            : title.replace(/^检验「(.*)」$/, '$1');
+            : title.replace(/^检验「(.*)」$/, '$1').replace(/^子假说[：:]\s*/, '');
     b.title = code + ' · ' + title + (Number.isFinite(s.q) ? ' · Q ' + s.q.toFixed(2) : '');
     b.setAttribute('aria-label', b.title);
     b.style.left = x(i) / 10 + '%';
-    b.style.top = y(i) + 'px';
+    b.style.top = vertical(y(i));
     b.append(el('span', 'cb-state-dot', code));
-    if (!compact) b.append(el('span', 'cb-state-caption', caption));
-    if (Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', (compact ? '' : 'Q ') + s.q.toFixed(2)));
+    b.append(el('span', 'cb-state-caption', compact ? s.treeLabel || caption : caption));
+    if (!compact && Number.isFinite(s.q)) b.append(el('span', 'cb-state-q', (compact ? '' : 'Q ') + s.q.toFixed(2)));
     canvas.append(b);
     buttons.set(i, b);
   }
@@ -238,7 +246,7 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
   else {
     const strip = el('div', 'cb-tree-inspection');
     const state = el('div', 'cb-tree-identity');
-    const headline = current.shortTitle || current.title;
+    const headline = current.title || current.shortTitle;
     state.append(
       el('div', 'cb-tree-meta', [stateCode(current, selected), current.year, current.status].filter(Boolean).join(' · ')),
       el('div', 'cb-tree-headline', headline),
@@ -246,7 +254,32 @@ function renderBranchTree(panel, states, tree, selected, choose, memory, showGra
     state.title = current.title || '';
     strip.append(state);
     if (Number.isFinite(current.q)) strip.append(el('span', 'cb-state-q', 'Q ' + current.q.toFixed(2)));
+    const reading = action('', () => {
+      memory.reading = !memory.reading;
+      canvas.dataset.reading = String(memory.reading);
+      setReadingLabel();
+      buttons.get(selected).scrollIntoView({block: 'nearest', inline: 'center'});
+    }, 'cb-reading');
+    function setReadingLabel() {
+      reading.textContent = memory.reading ? '还原总览' : '放大细读';
+      reading.setAttribute('aria-pressed', String(Boolean(memory.reading)));
+    }
+    setReadingLabel();
+    strip.prepend(el('span', 'cb-current-marker'));
+    strip.append(reading);
     chart.append(strip);
+    canvas.onkeydown = (event) => {
+      const entry = [...buttons].find(([, button]) => button === event.target);
+      if (!entry) return;
+      const i = entry[0];
+      const siblings = tree.order.filter((item) => tree.parents[item.i] === tree.parents[i]);
+      const at = siblings.findIndex((item) => item.i === i);
+      const target = {ArrowUp: tree.parents[i], ArrowDown: tree.children[i][0],
+        ArrowLeft: siblings[at - 1]?.i, ArrowRight: siblings[at + 1]?.i}[event.key];
+      if (target == null || target < 0) return;
+      event.preventDefault();
+      buttons.get(target)?.focus();
+    };
   }
   layout.append(chart);
   panel.append(layout);
@@ -711,7 +744,7 @@ export function mountCasebook(host, options) {
   const key = String(states[0].id) + '|' + (sourceUrl || '') + '|' + String(states[0].title || '');
   const memory = options.memory || (last?.key === key ? last.memory : {});
   if (!('panel' in memory))
-    Object.assign(memory, {panel: assessmentHost && current.predicates?.length ? 'logic' : 'history', filter: 'all', changes: false});
+    Object.assign(memory, {panel: 'history', filter: 'all', changes: false});
   const wrapper = el('section', 'casebook'),
     bar = el('div', 'cb-bar'),
     detail = el('div', 'cb-detail');
@@ -741,7 +774,7 @@ export function mountCasebook(host, options) {
     modes.set(type, b);
     return b;
   }
-  const timeline = modeButton('history', assessmentHost ? '状态搜索树' : '推演树', 'cb-tree-toggle');
+  const timeline = modeButton('history', '推演树', 'cb-tree-toggle');
   const nav = el('div', 'cb-version-nav');
   const prev = action(
     '‹',
@@ -801,11 +834,11 @@ export function mountCasebook(host, options) {
   if (assessmentHost) {
     anchor.setAttribute('role', 'tablist');
     anchor.setAttribute('aria-label', '研究推演视图');
-    anchor.append(logic, timeline);
+    anchor.append(timeline, logic);
     anchor.onkeydown = (e) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
       e.preventDefault();
-      const nextTab = e.key === 'Home' ? logic : e.key === 'End' ? timeline :
+      const nextTab = e.key === 'Home' ? timeline : e.key === 'End' ? logic :
         e.target === logic ? timeline : logic;
       nextTab.click();
       nextTab.focus();
