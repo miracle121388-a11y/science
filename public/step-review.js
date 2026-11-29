@@ -46,6 +46,10 @@ export function reviewStep(state, entry, states) {
   if (failures.length) action = {kind: 'repair', label: '制定修正计划', why: failures[0]};
   else if (children.length)
     action = {kind: 'child', label: '查看下一步 · ' + children[0].id, why: children[0].title};
+  else if (state.compared?.length) {
+    const pending = state.compared.map(id=>states.find(st=>st.id===id)).find(st=>st?.nextAction || st?.build?.routes?.[st.build.choice]?.need);
+    action={kind:'evidence',label:'补充能区分两种解释的资料',why:pending?.nextAction || pending?.build?.routes?.[pending.build.choice]?.need || '选一份能同时核对两条路线预测的独立记录，按各自的判据比较。'};
+  }
   else if (need || (result && !specific && !run && !result.algebra?.length && !result.logic))
     action = {
       kind: 'evidence',

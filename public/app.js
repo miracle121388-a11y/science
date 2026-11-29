@@ -640,22 +640,7 @@ function render() {
               }
               persist(s);
               filePanel(s);
-              if(screen === 'start' && s?.files.length) {
-    $('#startFiles').append(button('根据资料拟一个研究问题',async event=>{
-      const control=event.currentTarget;
-      control.disabled=true;control.textContent='正在阅读资料…';
-      const before=$('#prompt').value;
-      const sources=researchContext(s.files,before);
-      try {
-        const {question}=await request('/api/research',{phase:'starter',prompt:before||'请从资料中拟一个可检验的问题',
-          files:sources.map(({name,text})=>({name,text})),images:sources.filter(f=>f.data).map(f=>f.data)});
-        if(here()!==s || page(s)!=='start' || !control.isConnected)return;
-        if($('#prompt').value!==before)return notify('输入已更新，保留你的问题。');
-        $('#prompt').value=question;s.draft=question;await persist(s);syncPromptHeight();$('#prompt').focus();
-      }catch(e){notify(e.message);}finally{control.disabled=false;control.textContent='根据资料拟一个研究问题';}
-    },'step-link'));
-  }
-  atlas(s, persist, stateOf(s), showSymbolNode);
+              atlas(s, persist, stateOf(s), showSymbolNode);
               drawCasebook(s);
             }),
           );
@@ -737,9 +722,24 @@ function render() {
     ...(s?.files || []).slice(0,3).map((f) => button(f.name, () => preview(s, f), 'mini')),
     ...(s?.files?.length > 3 ? [button('查看全部 '+s.files.length+' 份资料',()=>libraryForStudy(s),'mini')] : []),
   );
+  if(screen === 'start' && s?.files.length) {
+    $('#startFiles').append(button('根据资料拟一个研究问题',async event=>{
+      const control=event.currentTarget;
+      control.disabled=true;control.textContent='正在阅读资料…';
+      const before=$('#prompt').value;
+      const sources=researchContext(s.files,before);
+      try {
+        const {question}=await request('/api/research',{phase:'starter',prompt:before||'请从资料中拟一个可检验的问题',
+          files:sources.map(({name,text})=>({name,text})),images:sources.filter(f=>f.data).map(f=>f.data)});
+        if(here()!==s || page(s)!=='start' || !control.isConnected)return;
+        if($('#prompt').value!==before)return notify('输入已更新，保留你的问题。');
+        $('#prompt').value=question;s.draft=question;await persist(s);syncPromptHeight();$('#prompt').focus();
+      }catch(e){notify(e.message);}finally{control.disabled=false;control.textContent='根据资料拟一个研究问题';}
+    },'step-link'));
+  }
   atlas(s, persist, stateOf(s), showSymbolNode);
   if (screen === 'build') drawDraft(s);
-  if (screen === 'start') $('#prompt').placeholder = '例如：摆长变化时，单摆的周期如何改变？';
+  if (screen === 'start') $('#prompt').placeholder = s?.files.length ? '你希望用这些资料解释什么现象？也可以点击下方按钮拟一个问题。' : '例如：摆长变化时，单摆的周期如何改变？';
   else if (live) $('#prompt').placeholder = '描述你的观测、提出假说，或就已有资料提问。';
   else $('#prompt').placeholder = '继续提问、补充证据，或尝试另一个解释…';
   drawCasebook(s);

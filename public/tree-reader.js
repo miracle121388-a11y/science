@@ -16,6 +16,15 @@ try {
     const step=steps[i];
     renderSharedTree(get('tree'),steps,i,select,memory);
     const basis=get('basis');basis.replaceChildren();
+    if(step.compared?.length) {
+      basis.append(el('h3','两种解释分别怎样检验'));
+      for(const id of step.compared) {
+        const at=steps.findIndex(s=>s.id===id);
+        if(at<0)continue;
+        const branch=steps[at], link=el('button',id+' · '+(branch.hypothesis||branch.title),'cb-button');
+        link.onclick=()=>select(at);basis.append(link,el('p',branch.criterion||branch.assessment));
+      }
+    }
     for(const [name,value] of [['待检验解释',step.hypothesis],['怎样区分',step.criterion],['本步分析来源',step.sources],['下一步',step.next]]){
       if(value)basis.append(el('h3',name),el('p',value));
     }
