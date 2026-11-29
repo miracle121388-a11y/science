@@ -2015,6 +2015,9 @@ if (capabilities.cloud)
 try {
   const resumed = [];
   for (const s of await loadSessions()) {
+    // Starting from the visible form can race the initial read of saved projects.
+    // Keep the live object so an in-flight outline updates the displayed draft.
+    if (byId.has(s.id)) continue;
     // A reload can interrupt IndexedDB before a debounced draft write completes.
     if (s?.reference === 'neptune-lab') {
       try {
@@ -2052,7 +2055,7 @@ try {
         await persist(s);
       }
     }
-    byId.set(s.id, s);
+    if (!byId.has(s.id)) byId.set(s.id, s);
   }
   if (!selectionRevision && !here()) {
     const requested = location.hash.slice(1);
