@@ -53,7 +53,7 @@ const recoveringProofs = new WeakMap();
 const draftSaves = new Map();
 let threadSession, threadGroups = new WeakMap();
 const neptuneQuestion = '天王星的实际位置为什么偏离预测约 133 角秒？请比较可能的解释，并用观测资料检验。';
-let bookView, bookKey, bookSession, bookMemory;
+let bookView, bookKey, bookSession, bookMemory = {};
 const referenceLoaders = new Map([
   ['pluto', async () => (await import('./pluto-case.js')).plutoCase],
   ['uranus', async () => (await import('./uranus-case.js')).uranusCase],

@@ -173,7 +173,7 @@ export async function api(request, env, ctx) {
             ? '本次只有现象与待检验的解释。返回 {title,summary,answer,experiment}，各文本简明。' +
               guidedMapGuide
             : runFormat + (b.guided ? guidedMapGuide : '') +
-              '另给 nextStep:{kind:"evidence"或"review",detail:"一句下一步"}。依据本轮已有材料选一项。仍缺关键资料时指明最有区分力的一项及其用途，不重复已提供的信息；其余情况指出应回看报告里的哪个结果或假设。明确区分模拟数据和真实观测。';
+              '另给 nextStep:{kind:"evidence"或"review",detail:"一句下一步"}。依据本轮已有材料选一项。仍缺关键资料时只选一项。先解决最影响判断的问题，例如组别不明就先核对组别归属，用一句话说明用途，不列清单，不重复已提供的信息；其余情况指出应回看报告里的哪个结果或假设。明确区分模拟数据和真实观测。';
     const promptEvidence = evidence.map(({id, title, text, source, kind}) => ({
       id,
       title,
